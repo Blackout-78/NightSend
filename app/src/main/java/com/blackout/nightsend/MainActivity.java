@@ -18,11 +18,14 @@ import android.os.Looper;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -45,18 +48,23 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
 
-    static final int BG = Color.rgb(0, 0, 0);
-    static final int PANEL = Color.rgb(28, 28, 28);
-    static final int TEXT = Color.rgb(220, 220, 225);
-    static final int DIM = Color.rgb(130, 130, 140);
-    static final int ACCENT = Color.rgb(35, 41, 93);
-    static final int INK = Color.rgb(147, 160, 240);
-    static final int GOOD = Color.rgb(90, 170, 110);
+    // Night palette (approved mockup)
+    static final int BG = Color.rgb(11, 11, 13);        // #0B0B0D
+    static final int PANEL = Color.rgb(22, 22, 26);     // #16161A
+    static final int TEXT = Color.rgb(232, 232, 236);   // #E8E8EC
+    static final int DIM = Color.rgb(138, 138, 148);    // #8A8A94
+    static final int ACCENT = Color.rgb(194, 59, 59);   // #C23B3B crimson
+    static final int INK = Color.rgb(224, 110, 110);    // lighter crimson for links
+    static final int GOOD = Color.rgb(93, 202, 165);    // #5DCAA5
 
     final Handler ui = new Handler(Looper.getMainLooper());
     final List<File> volumes = new ArrayList<>();
 
-    TextView statusView, addrView, progressView, storageView, codeView, folderView, outboxView;
+    TextView statusView, addrView, progressView, storageView, codeView, folderView, outboxView, sendProgressView, syncView, logView;
+    final LinearLayout[] pages = new LinearLayout[5];
+    final ScrollView[] scrolls = new ScrollView[5];
+    final TextView[] tabViews = new TextView[5];
+    int tab = 0;
     String pickKey = "dest";   // which setting the folder picker is choosing: "dest" (save folder) or "outbox" (folder sent to the PC)
     Button grantButton;
     SharedPreferences prefs;
@@ -75,34 +83,69 @@ public class MainActivity extends Activity {
         prefs = TransferService.prefs(this);
         loadVolumes();
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
-        int pad = dp(20);
-        root.setPadding(pad, pad, pad, pad);
-        root.addView(text("build " + BuildConfig.BUILD_NUMBER, 11, DIM));
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(BG);
 
-        TextView title = text("NIGHTSEND", 34, TEXT);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(10), dp(16), dp(10));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_launcher_foreground);
+        head.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView title = text("NightSend", 22, TEXT);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        title.setLetterSpacing(0.12f);
-        root.addView(title);
-        root.addView(text("Pair once with a QR code  -  no cloud", 14, DIM));
-
+        title.setPadding(dp(8), 0, 0, 0);
+        head.addView(title);
+        shell.addView(head);
         View line = new View(this);
-        line.setBackgroundColor(ACCENT);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
-        lp.setMargins(0, dp(12), 0, dp(16));
-        root.addView(line, lp);
+        line.setBackgroundColor(PANEL);
+        shell.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
+        FrameLayout body = new FrameLayout(this);
+        for (int i = 0; i < pages.length; i++) {
+            pages[i] = new LinearLayout(this);
+            pages[i].setOrientation(LinearLayout.VERTICAL);
+            pages[i].setPadding(dp(16), dp(8), dp(16), dp(16));
+            ScrollView sv = new ScrollView(this);
+            sv.setBackgroundColor(BG);
+            sv.addView(pages[i]);
+            scrolls[i] = sv;
+            body.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        shell.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Version stamp, bottom-left, on every screen
+        TextView stamp = text("v" + BuildConfig.VERSION_NAME + " · build " + BuildConfig.BUILD_NUMBER, 11, DIM);
+        stamp.setPadding(dp(16), dp(4), 0, dp(4));
+        shell.addView(stamp);
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setBackgroundColor(PANEL);
+        String[] labels = {"Connect", "Send", "Sync", "Log", "Settings"};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView tv = text(labels[i], 13, DIM);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(0, dp(14), 0, dp(14));
+            tv.setOnClickListener(v -> showTab(idx));
+            tabViews[i] = tv;
+            nav.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        shell.addView(nav);
+
+        // ---- Connect
+        LinearLayout p0 = pages[0];
         statusView = text("", 20, TEXT);
         statusView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        root.addView(statusView);
+        p0.addView(statusView);
         progressView = text("", 15, DIM);
-        root.addView(progressView);
-
-        root.addView(header("PAIR A NEW PC (once per PC)"));
+        p0.addView(progressView);
+        p0.addView(header("CONNECT TO A PC"));
         codeView = text("", 16, TEXT);
-        root.addView(codeView);
+        p0.addView(codeView);
         Button scanButton = new Button(this);
         scanButton.setText("Scan the PC's QR code");
         scanButton.setTextColor(Color.WHITE);
@@ -110,10 +153,10 @@ public class MainActivity extends Activity {
         scanButton.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_SCAN));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         sp.setMargins(0, dp(8), 0, 0);
-        root.addView(scanButton, sp);
+        p0.addView(scanButton, sp);
         TextView typeBtn = text("No camera? Type the code instead", 13, INK);
         typeBtn.setOnClickListener(v -> typeCode());
-        root.addView(typeBtn);
+        p0.addView(typeBtn);
         TextView newCodeBtn = text("Disconnect and wipe the session", 13, INK);
         newCodeBtn.setOnClickListener(v -> new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Disconnect and wipe?")
@@ -124,41 +167,21 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show());
-        root.addView(newCodeBtn);
-
-        root.addView(header("PHONE ADDRESS (the PC finds it by itself)"));
+        p0.addView(newCodeBtn);
+        p0.addView(header("PHONE ADDRESS"));
         addrView = text("", 16, TEXT);
         addrView.setTypeface(Typeface.MONOSPACE);
-        root.addView(addrView);
+        p0.addView(addrView);
+        p0.addView(text("Every connection needs a fresh QR scan. After a drop or sleep you have 2 minutes to resume.", 14, DIM));
 
-        root.addView(header("SAVE TO (folder on this phone)"));
-        folderView = text("", 16, TEXT);
-        folderView.setTypeface(Typeface.MONOSPACE);
-        root.addView(folderView);
-        Button chooseButton = new Button(this);
-        chooseButton.setText("Choose folder");
-        chooseButton.setTextColor(Color.WHITE);
-        chooseButton.setBackgroundColor(PANEL);
-        chooseButton.setOnClickListener(v -> chooseFolder());
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        cp.setMargins(0, dp(8), 0, 0);
-        root.addView(chooseButton, cp);
-        storageView = text("", 14, DIM);
-        root.addView(storageView);
-
-        grantButton = new Button(this);
-        grantButton.setText("Allow NightSend to save files");
-        grantButton.setTextColor(Color.WHITE);
-        grantButton.setBackgroundColor(ACCENT);
-        grantButton.setOnClickListener(v -> askStorage());
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        gp.setMargins(0, dp(12), 0, 0);
-        root.addView(grantButton, gp);
-
-        root.addView(header("SEND TO PC (folder on this phone)"));
+        // ---- Send
+        LinearLayout p1 = pages[1];
+        sendProgressView = text("", 15, DIM);
+        p1.addView(sendProgressView);
+        p1.addView(header("SEND TO PC (folder on this phone)"));
         outboxView = text("", 16, TEXT);
         outboxView.setTypeface(Typeface.MONOSPACE);
-        root.addView(outboxView);
+        p1.addView(outboxView);
         Button sendButton = new Button(this);
         sendButton.setText("Choose folder to send");
         sendButton.setTextColor(Color.WHITE);
@@ -166,22 +189,62 @@ public class MainActivity extends Activity {
         sendButton.setOnClickListener(v -> chooseOutbox());
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         op.setMargins(0, dp(8), 0, 0);
-        root.addView(sendButton, op);
+        p1.addView(sendButton, op);
         TextView stopShare = text("Tap here to stop sharing", 13, INK);
         stopShare.setOnClickListener(v -> { prefs.edit().remove("outbox").apply(); updateDest(); });
-        root.addView(stopShare);
-        root.addView(text("Then press RECEIVE on the PC. The PC can only take files from this one folder.", 14, DIM));
+        p1.addView(stopShare);
+        p1.addView(text("Then press RECEIVE on the PC. The PC can only take files from this one folder. Folders keep their structure.", 14, DIM));
 
-        root.addView(header("HOW TO CONNECT"));
-        root.addView(text(
-                "1. Connect the phone and PC: USB cable (USB tethering), the phone's hotspot / Wi-Fi Direct, or the same Wi-Fi.\n" +
-                "2. On the PC press Pair with QR. Here tap Scan the PC's QR code and point the camera at it.\n" +
-                "3. On the PC press Find phone.\n" +
-                "To send from this phone to the PC: choose a folder under SEND TO PC, then press RECEIVE on the PC.\n" +
-                "NightSend keeps receiving in the background, even with the screen off or this app closed. " +
-                "Stop it from the notification.", 14, DIM));
+        // ---- Sync
+        LinearLayout p2 = pages[2];
+        p2.addView(header("FOLDER SYNC"));
+        p2.addView(text("One-way sync from a PC folder to this phone is coming in the next build. For now, send folders from the PC and they keep their structure.", 14, DIM));
+        syncView = text("", 15, TEXT);
+        p2.addView(syncView);
 
-        root.addView(header("UPDATES"));
+        // ---- Log
+        LinearLayout p3 = pages[3];
+        p3.addView(header("TRANSFER LOG (stored on this phone only)"));
+        logView = text("", 13, TEXT);
+        logView.setTypeface(Typeface.MONOSPACE);
+        p3.addView(logView);
+        TextView clearLog = text("Clear log", 13, INK);
+        clearLog.setOnClickListener(v -> {
+            TransferLog l = TransferService.LOGGER;
+            if (l != null) l.clear();
+            refreshLog();
+        });
+        p3.addView(clearLog);
+
+        // ---- Settings
+        LinearLayout p4 = pages[4];
+        p4.addView(header("SAVE TO (folder on this phone)"));
+        folderView = text("", 16, TEXT);
+        folderView.setTypeface(Typeface.MONOSPACE);
+        p4.addView(folderView);
+        Button chooseButton = new Button(this);
+        chooseButton.setText("Choose folder");
+        chooseButton.setTextColor(Color.WHITE);
+        chooseButton.setBackgroundColor(PANEL);
+        chooseButton.setOnClickListener(v -> chooseFolder());
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        cp.setMargins(0, dp(8), 0, 0);
+        p4.addView(chooseButton, cp);
+        storageView = text("", 14, DIM);
+        p4.addView(storageView);
+        grantButton = new Button(this);
+        grantButton.setText("Allow NightSend to save files");
+        grantButton.setTextColor(Color.WHITE);
+        grantButton.setBackgroundColor(ACCENT);
+        grantButton.setOnClickListener(v -> askStorage());
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        gp.setMargins(0, dp(12), 0, 0);
+        p4.addView(grantButton, gp);
+        p4.addView(header("BACKGROUND"));
+        p4.addView(text("NightSend keeps receiving with the screen off or this app closed. Stop it from the notification. Closing it wipes the session key.", 14, DIM));
+        p4.addView(header("SECURITY"));
+        p4.addView(text("Fresh QR scan for every connection. No pairing is saved. Keys live in memory only. Resume window after a drop: 2 minutes.", 14, DIM));
+        p4.addView(header("UPDATES"));
         Button releasesButton = new Button(this);
         releasesButton.setText("Open GitHub Releases");
         releasesButton.setTextColor(Color.WHITE);
@@ -193,14 +256,11 @@ public class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         rp.setMargins(0, dp(8), 0, dp(8));
-        root.addView(releasesButton, rp);
+        p4.addView(releasesButton, rp);
+        p4.addView(text("NightSend " + BuildConfig.VERSION_NAME + " · build " + BuildConfig.BUILD_NUMBER + " · " + BuildConfig.GIT_SHA, 12, DIM));
 
-        root.addView(text("NightSend " + BuildConfig.VERSION_NAME + " \u00B7 build " + BuildConfig.BUILD_NUMBER + " \u00B7 " + BuildConfig.GIT_SHA, 12, DIM));
-
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(BG);
-        sv.addView(root);
-        setContentView(sv);
+        setContentView(shell);
+        showTab(0);
 
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -269,18 +329,37 @@ public class MainActivity extends Activity {
             } else {
                 progressView.setText("");
             }
+            sendProgressView.setText(progressView.getText());
+            syncView.setText("Saving into: " + TransferService.destFolder(MainActivity.this).getPath());
+            if (tab == 3) refreshLog();
             addrView.setText(addresses());
             long left = (TransferService.pairExpires - System.currentTimeMillis()) / 1000;
             if (TransferService.pairSecret != null && left > 0) {
                 codeView.setText("Ready to pair: " + left + " s left. Press Find phone on the PC.");
                 codeView.setTextColor(GOOD);
             } else {
-                codeView.setText("Not pairing. Saved PCs reconnect by themselves.");
+                codeView.setText("Not pairing. Scan the PC's QR code to connect.");
                 codeView.setTextColor(DIM);
             }
             ui.postDelayed(this, 700);
         }
     };
+
+    void showTab(int i) {
+        tab = i;
+        for (int k = 0; k < scrolls.length; k++) {
+            scrolls[k].setVisibility(k == i ? View.VISIBLE : View.GONE);
+            tabViews[k].setTextColor(k == i ? INK : DIM);
+            tabViews[k].setTypeface(Typeface.DEFAULT, k == i ? Typeface.BOLD : Typeface.NORMAL);
+        }
+        if (i == 3) refreshLog();
+    }
+
+    void refreshLog() {
+        TransferLog l = TransferService.LOGGER;
+        List<String> r = l == null ? new ArrayList<>() : l.recent(100);
+        logView.setText(r.isEmpty() ? "No transfers yet." : android.text.TextUtils.join("\n", r));
+    }
 
     TextView text(String s, int sp, int color) {
         TextView t = new TextView(this);

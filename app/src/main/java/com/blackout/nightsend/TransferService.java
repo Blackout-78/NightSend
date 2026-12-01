@@ -153,6 +153,13 @@ public class TransferService extends Service {
     /** The session key: memory only. Survives a dropped link for 2 minutes, then it is wiped. */
     static final SessionKeys SESSION_KEYS = new SessionKeys(System::currentTimeMillis);
 
+    /** Offline transfer history (private storage, newest 300). Set when the service starts. */
+    static volatile TransferLog LOGGER;
+    static void logLine(String line) {
+        TransferLog l = LOGGER;
+        if (l != null) l.add(new java.text.SimpleDateFormat("MMM d HH:mm", Locale.US).format(new java.util.Date()) + "  " + line);
+    }
+
     /** The saved list, decrypted. An old unencrypted list is moved into encrypted storage on first read. */
     private static String loadKeys(Context c) {
         SharedPreferences p = prefs(c);
@@ -275,6 +282,7 @@ public class TransferService extends Service {
         super.onCreate();
         prefs = prefs(this);
         prefs.edit().remove("code").apply();   // the old 6-digit code no longer exists
+        LOGGER = new TransferLog(new File(getFilesDir(), "transfers.log"));
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nightsend:transfer");
@@ -672,6 +680,7 @@ public class TransferService extends Service {
         if (target.length() != size) return "size mismatch";
         sessionFiles++;
         sessionBytes += size;
+        logLine("Received  " + rel + "  (" + fmt(size) + ")");
         return null;
     }
 
@@ -720,6 +729,7 @@ public class TransferService extends Service {
         }
         sentFiles++;
         sentBytes += size;
+        logLine("Sent  " + rel + "  (" + fmt(size) + ")");
         return null;
     }
 
