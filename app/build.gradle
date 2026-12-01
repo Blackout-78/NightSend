@@ -50,4 +50,5 @@ android {
 dependencies {
     // QR code reader (pure Java, runs offline on the phone; nothing is sent anywhere)
     implementation 'com.google.zxing:core:3.5.3'
+    testImplementation 'junit:junit:4.13.2'
 }

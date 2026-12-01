@@ -51,6 +51,9 @@ jobs:
           umask 077
           echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/release.jks"
 
+      - name: Unit tests (session key store)
+        run: gradle :app:testDebugUnitTest --no-daemon
+
       - name: Build release APK
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/release.jks

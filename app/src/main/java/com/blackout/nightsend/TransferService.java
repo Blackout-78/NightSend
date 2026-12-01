@@ -147,8 +147,11 @@ public class TransferService extends Service {
     static final int MAX_PCS = 8;
 
     /** Paired PCs are kept as "keyId:keyHex;..." in the app's private storage. */
-    /** Strict mode: no PC is ever remembered, so every session needs a fresh QR scan. */
-    static boolean strict(Context c) { return prefs(c).getBoolean("strict", false); }
+    /** Always strict: no PC is ever remembered on disk, so every session needs a fresh QR scan. */
+    static boolean strict(Context c) { return true; }
+
+    /** The session key: memory only. Survives a dropped link for 2 minutes, then it is wiped. */
+    static final SessionKeys SESSION_KEYS = new SessionKeys(System::currentTimeMillis);
 
     /** The saved list, decrypted. An old unencrypted list is moved into encrypted storage on first read. */
     private static String loadKeys(Context c) {
@@ -169,7 +172,7 @@ public class TransferService extends Service {
     }
 
     static synchronized byte[] findKey(Context c, String id) {
-        if (strict(c)) return null;
+        if (strict(c)) return SESSION_KEYS.find(id);
         String all = loadKeys(c);
         for (String e : all.split(";")) {
             String[] p = e.split(":");
@@ -179,7 +182,7 @@ public class TransferService extends Service {
     }
 
     static synchronized void addKey(Context c, byte[] key) {
-        if (strict(c)) return;
+        if (strict(c)) { SESSION_KEYS.set(key); return; }
         String id = Secure.keyId(key);
         StringBuilder sb = new StringBuilder();
         int n = 0;
@@ -195,6 +198,7 @@ public class TransferService extends Service {
     /** Locks out every PC: forgets all pairings and makes a new code. */
     static synchronized void forgetAll(Context c) {
         prefs(c).edit().remove("keys").remove("keys2").remove("code").apply();
+        SESSION_KEYS.wipe();
         KeyVault.destroy();
         closePairing();
     }
@@ -319,6 +323,7 @@ public class TransferService extends Service {
         running = false;
         ui.removeCallbacks(noteUpdater);
         try { if (server != null) server.close(); } catch (IOException ignored) { }
+        SESSION_KEYS.wipe();   // closing the app wipes the key at once
         releaseLocks();
         thread = null;
         super.onDestroy();
@@ -484,7 +489,10 @@ public class TransferService extends Service {
             if (pairing) {
                 addKey(this, Secure.hmac(zh, Secure.utf8("NS2-PAIRKEY"), t));
                 closePairing();   // the secret works once: the next PC needs its own QR code
-                status = strict(this) ? "PC connected (strict mode: scan a new QR for the next session)." : "PC paired.";
+                status = "PC connected. Resume window: 2 minutes, then scan a new QR.";
+            } else {
+                // Each resume rotates the key, so an old captured handshake is useless.
+                addKey(this, Secure.hmac(k, Secure.utf8("NS2-ROT"), zh, t));
             }
             Secure.Keys keys = new Secure.Keys(Secure.hmac(k, Secure.utf8("NS2-MASTER"), zh, t));
             InputStream in = new Secure.In(raw, keys.c2sEnc, keys.c2sMac);
@@ -509,6 +517,7 @@ public class TransferService extends Service {
         connected = true;
         status = "PC connected";
         acquireLocks();
+        boolean bye = false;   // true only when the PC said BYE: then the session key is wiped at once
         try {
             s.setSoTimeout(15 * 60 * 1000);   // PC may sit in the folder picker for a while; a dead PC frees the phone after 15 min
             s.setKeepAlive(true);
@@ -579,6 +588,7 @@ public class TransferService extends Service {
                     String err = give(out, outboxFolder(this), line.substring(4), buf);
                     if (err != null) send(out, "ERR " + err);
                 } else if (line.equals("BYE")) {
+                    bye = true;
                     break;
                 } else {
                     send(out, "ERR unknown command");
@@ -589,6 +599,13 @@ public class TransferService extends Service {
         } finally {
             connected = false;
             curSize = 0; currentFile = "";
+            if (bye) {
+                SESSION_KEYS.wipe();
+            } else {
+                // Link dropped (sleep, Wi-Fi loss, crash): keep the key 2 minutes, then wipe it.
+                SESSION_KEYS.dropped();
+                WATCH.schedule(SESSION_KEYS::expireIfDue, SessionKeys.GRACE_MS + 1000, TimeUnit.MILLISECONDS);
+            }
             releaseLocks();
             if (status.equals("PC connected")) status = "Waiting for PC...";
             else status = status + "\nWaiting for PC...";
