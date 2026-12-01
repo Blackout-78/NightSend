@@ -1,5 +1,7 @@
 # NightSend
 
+![NightSend mockup](https://raw.githubusercontent.com/Blackout-78/NightSend/main/docs/mockups/android.png)
+
 Private direct file transfer between a Windows PC and an Android phone, both ways.
 The PC finds the phone by itself; you pair once by scanning a QR code. No internet, no cloud, no relay.
 

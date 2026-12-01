@@ -32,3 +32,4 @@ if [ -z "$notes" ]; then
 fi
 
 printf "What's new:\n%s\n" "$notes"
+printf "\nMockup:\n![NightSend mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/android.png)\n" "${GITHUB_REPOSITORY:-Blackout-78/NightSend}"
