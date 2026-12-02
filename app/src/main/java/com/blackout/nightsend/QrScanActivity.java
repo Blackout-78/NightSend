@@ -15,15 +15,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import com.google.zxing.BinaryBitmap;
-import com.google.zxing.DecodeHintType;
-import com.google.zxing.PlanarYUVLuminanceSource;
-import com.google.zxing.Result;
-import com.google.zxing.common.HybridBinarizer;
-import com.google.zxing.qrcode.QRCodeReader;
 
-import java.util.EnumMap;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,15 +33,12 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final AtomicBoolean done = new AtomicBoolean(false);
     private final ExecutorService decoder = Executors.newSingleThreadExecutor();
-    private final QRCodeReader reader = new QRCodeReader();
-    private final Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
     private SurfaceTexture surface;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().setStatusBarColor(Color.BLACK);
-        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         view = new TextureView(this);
@@ -162,7 +151,7 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
         decoder.execute(() -> {
             try {
                 // QR codes are found at any rotation, so the frame is used as it comes from the camera.
-                // Own offline reader first; ZXing is only the backup.
+                // Own offline reader only: pure Java, no third-party code.
                 String own = null;
                 try { own = QrDecoder.decode(copy, w, h); } catch (RuntimeException ignored) { }
                 if (own != null && own.startsWith("NS3:") && done.compareAndSet(false, true)) {
@@ -173,19 +162,9 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
                     });
                     return;
                 }
-                PlanarYUVLuminanceSource src = new PlanarYUVLuminanceSource(copy, w, h, 0, 0, w, h, false);
-                Result r = reader.decode(new BinaryBitmap(new HybridBinarizer(src)), hints);
-                String text = r.getText();
-                if (text != null && text.startsWith("NS3:") && done.compareAndSet(false, true)) {
-                    runOnUiThread(() -> {
-                        setResult(RESULT_OK, new Intent().putExtra("qr", text));
-                        finish();
-                    });
-                }
             } catch (Exception ignored) {
                 // no QR code in this frame: try the next one
             } finally {
-                reader.reset();
                 busy.set(false);
             }
         });
