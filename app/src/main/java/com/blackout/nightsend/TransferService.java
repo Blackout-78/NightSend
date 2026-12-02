@@ -595,6 +595,8 @@ public class TransferService extends Service {
                 } else if (line.startsWith("GET ")) {
                     String err = give(out, outboxFolder(this), line.substring(4), buf);
                     if (err != null) send(out, "ERR " + err);
+                } else if (line.startsWith("HASH ")) {
+                    send(out, hashOf(dest, line.substring(5)));
                 } else if (line.equals("BYE")) {
                     bye = true;
                     break;
@@ -731,6 +733,30 @@ public class TransferService extends Service {
         sentBytes += size;
         logLine("Sent  " + rel + "  (" + fmt(size) + ")");
         return null;
+    }
+
+    /** "OK|sha256hex" of a file inside the save folder, so the PC can check it arrived intact. */
+    static String hashOf(File root, String rel) {
+        String safe = rel.replace('\\', '/');
+        boolean bad = safe.isEmpty() || safe.startsWith("/") || safe.endsWith("/");
+        for (int i = 0; i < safe.length() && !bad; i++) if (safe.charAt(i) < 32) bad = true;
+        for (String part : safe.split("/")) {
+            if (part.equals("..") || part.equals(".") || part.isEmpty()) bad = true;
+        }
+        if (bad) return "ERR bad path";
+        try {
+            File f = new File(root, safe).getCanonicalFile();
+            if (!f.getPath().startsWith(root.getCanonicalPath() + File.separator) || !f.isFile()) return "ERR no such file";
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                byte[] b = new byte[1 << 16];
+                int n;
+                while ((n = in.read(b)) > 0) md.update(b, 0, n);
+            }
+            return "OK|" + Secure.hex(md.digest());
+        } catch (Exception e) {
+            return "ERR cannot read";
+        }
     }
 
     static void skip(InputStream in, long size, byte[] buf) {

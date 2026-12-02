@@ -51,3 +51,16 @@ Tick **After a clean send, archive the folder to** in the PC app and pick an arc
 ## Background
 - Phone: NightSend receives in the background (foreground service, notification). Pick the save folder with **Choose folder**.
 - PC: minimize or press X while sending and it keeps going from the system tray. Right-click the tray icon > Exit to quit.
+
+## New PC app (C#, Windows and Linux) - 0.9.1
+
+The PC side is rewritten in C# (.NET 8 + Avalonia) and runs on Windows and Linux. Same encrypted protocol as the phone.
+
+- **Every session needs a fresh QR code.** Nothing is saved: the session key lives in memory only.
+- **Sleep or a dropped link:** the session can resume for 2 minutes (the key rotates on every resume). After that, or after you press *Disconnect*, a new QR code is needed.
+- **Send:** queue with pause and cancel, automatic reconnect (3 tries), skip rules, free-space check, speed mode, optional SHA-256 check of every file (needs phone 0.9.1), optional delete-after-verified (off by default).
+- **Sync:** one-way PC to phone with a preview. Nothing is ever deleted or overwritten on the phone.
+- **Log** and **device history** stay on the PC (names and dates only). **Settings** has the version and an *Open GitHub Releases* button.
+- Downloads: `NightSend-Windows-v<version>.zip` (unzip, run `NightSend.exe`) and `NightSend-Linux-v<version>.tar.gz`.
+
+The old PowerShell `NightSend.exe` stays on the release for one more version as a fallback.
