@@ -78,7 +78,7 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: NightSend 0.9.0 Night (build ${{ github.run_number }})
+          name: NightSend 0.9.1 Night (build ${{ github.run_number }})
           body_path: release-body.md
           files: NightSend.apk
 
@@ -109,5 +109,42 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: NightSend 0.9.0 Night (build ${{ github.run_number }})
+          name: NightSend 0.9.1 Night (build ${{ github.run_number }})
           files: NightSend.exe
+
+  pc-desktop:
+    needs: pc-exe   # one release at a time
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Stamp the build number
+        run: |
+          sed -i 's/Build = "dev"/Build = "${{ github.run_number }}"/' pc-app/NightSend.App/AppInfo.cs
+          grep -q 'Build = "${{ github.run_number }}"' pc-app/NightSend.App/AppInfo.cs
+      - name: Tests (fake phone over loopback)
+        run: dotnet test pc-app/NightSend.Core.Tests/NightSend.Core.Tests.csproj -c Release
+      - name: Build for Windows and Linux
+        run: |
+          V=$(grep -oP 'Version = "\K[^"]+' pc-app/NightSend.App/AppInfo.cs)
+          for rid in win-x64 linux-x64; do
+            dotnet publish pc-app/NightSend.App/NightSend.App.csproj -c Release -r $rid --self-contained \
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out/$rid
+          done
+          (cd out/win-x64 && zip -r ../../NightSend-Windows-v$V.zip NightSend.exe)
+          tar -czf NightSend-Linux-v$V.tar.gz -C out/linux-x64 .
+          ls -la NightSend-*
+      - name: Publish release files
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: NightSend 0.9.1 Night (build ${{ github.run_number }})
+          files: |
+            NightSend-Windows-v*.zip
+            NightSend-Linux-v*.tar.gz

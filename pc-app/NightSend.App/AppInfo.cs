@@ -2,7 +2,7 @@ namespace NightSend.App;
 
 public static class AppInfo
 {
-    public const string Version = "0.9.0";
+    public const string Version = "0.9.1";
     public const string Name = "Night";
     // The build replaces "dev" with the real build number.
     public const string Build = "dev";
