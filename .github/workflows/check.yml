@@ -29,3 +29,21 @@ jobs:
         run: gradle :app:testDebugUnitTest --no-daemon
       - name: Compile debug APK (no signing, nothing published)
         run: gradle :app:assembleDebug --no-daemon
+
+  pc-app:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4
+        with:
+          dotnet-version: 8.0.x
+      - name: PC app unit tests (fake phone over loopback)
+        run: dotnet test pc-app/NightSend.Core.Tests/NightSend.Core.Tests.csproj -c Release
+      - name: Compile the PC app for Windows and Linux (nothing published)
+        run: |
+          dotnet build pc-app/NightSend.App/NightSend.App.csproj -c Release -r win-x64
+          dotnet build pc-app/NightSend.App/NightSend.App.csproj -c Release -r linux-x64
