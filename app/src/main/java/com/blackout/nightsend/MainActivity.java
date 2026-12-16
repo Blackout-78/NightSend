@@ -314,13 +314,13 @@ public class MainActivity extends Activity {
     void typeCode() {
         EditText e = new EditText(this);
         e.setSingleLine(true);
-        e.setHint("32 letters and numbers");
+        e.setHint("Code shown under the PC QR");
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Code from the PC")
                 .setView(e)
                 .setPositiveButton("Pair", (d, w) -> {
                     if (!TransferService.armPairing(e.getText().toString()))
-                        TransferService.status = "That is not a valid pairing code (32 letters and numbers).";
+                        TransferService.status = "That is not a valid pairing code. Type the whole code shown under the PC QR.";
                 })
                 .setNegativeButton("Cancel", null)
                 .show();

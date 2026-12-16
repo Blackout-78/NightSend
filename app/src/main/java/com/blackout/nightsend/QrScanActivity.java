@@ -65,7 +65,8 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
             startCamera();
         } else {
-            finish();   // no camera permission: the "Type the code instead" option still works
+            android.widget.Toast.makeText(this, "Camera permission is off. Allow it in Android settings, or use Type the code instead.", android.widget.Toast.LENGTH_LONG).show();
+            finish();
         }
     }
 
@@ -119,7 +120,8 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
             camera.startPreview();
         } catch (Exception e) {
             stopCamera();
-            finish();   // camera busy or missing: use "Type the code instead"
+            android.widget.Toast.makeText(this, "Could not open the camera. Close other camera apps, or use Type the code instead.", android.widget.Toast.LENGTH_LONG).show();
+            finish();
         }
     }
 
@@ -154,7 +156,7 @@ public class QrScanActivity extends Activity implements TextureView.SurfaceTextu
                 // Own offline reader only: pure Java, no third-party code.
                 String own = null;
                 try { own = QrDecoder.decode(copy, w, h); } catch (RuntimeException ignored) { }
-                if (own != null && own.startsWith("NS3:") && done.compareAndSet(false, true)) {
+                if (own != null && PairCode.parse(own) != null && done.compareAndSet(false, true)) {
                     final String t = own;
                     runOnUiThread(() -> {
                         setResult(RESULT_OK, new Intent().putExtra("qr", t));

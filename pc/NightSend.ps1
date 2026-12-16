@@ -643,7 +643,7 @@ function Find-PhoneIp {
         $c = New-Object Net.Sockets.TcpClient
         $tries += @{ Ip = $ip; Client = $c; Ar = $c.BeginConnect($ip, $Port, $null, $null) }
     }
-    $deadline = (Get-Date).AddMilliseconds(2500)
+    $deadline = (Get-Date).AddMilliseconds(6000)
     $found = $null
     while (-not $found -and (Get-Date) -lt $deadline) {
         foreach ($t in $tries) {
@@ -1128,7 +1128,7 @@ function New-PairQr {
         } catch { $script:Listener = $null }
     }
     $mods = [NsQr]::Encode($Utf8.GetBytes($payload))
-    $scale = 5; $quiet = 2; $n = 29
+    $scale = 6; $quiet = 4; $n = 29
     $px = ($n + 2 * $quiet) * $scale
     $bmp = New-Object Drawing.Bitmap($px, $px)
     $g = [Drawing.Graphics]::FromImage($bmp)
@@ -1139,10 +1139,11 @@ function New-PairQr {
     } }
     $black.Dispose(); $g.Dispose()
     $old = $pbQr.Image; $pbQr.Image = $bmp; if ($old) { $old.Dispose() }
-    if ($ipb) { $txtPc.Text = ($ipb -join ".") + " : " + $script:CallPort } else { $txtPc.Text = "No Wi-Fi address found" }
+    # typed fallback: the same code the QR holds, in groups of 4 (the phone's "Type the code instead")
+    $txtPc.Text = ($payload -replace "(.{4})(?=.)", '$1 ')
     Set-Chip "Waiting for phone..." "wait"
-    if ($script:Listener) { $lblPhone.Text = "On the phone open NightSend and tap Scan. It connects by itself." }
-    else { $lblPhone.Text = "No Wi-Fi found. Scan the QR, then press Search for phone in Settings." }
+    if ($script:Listener) { $lblPhone.Text = ("PC address " + ($ipb -join ".") + ". On the phone open NightSend and tap Scan. It connects by itself.") }
+    else { $lblPhone.Text = "No Wi-Fi found. Scan the QR, then press Find phone." }
     $lblPhone.ForeColor = $cDim
 }
 
@@ -1355,7 +1356,7 @@ for ($i = 0; $i -lt 5; $i++) {
     $rail.Controls.Add($it); $script:RailItems += $it
 }
 $lblVersion = New-Object Windows.Forms.Label
-$lblVersion.Text = "v1.1.0 " + [char]0x00B7 + " " + $BuildStamp
+$lblVersion.Text = "v1.1.1 " + [char]0x00B7 + " " + $BuildStamp
 $lblVersion.ForeColor = $cDim; $lblVersion.Font = New-Object Drawing.Font("Segoe UI", 8)
 $lblVersion.Location = New-Object Drawing.Point(8, 508); $lblVersion.Size = New-Object Drawing.Size(120, 24)
 $rail.Controls.Add($lblVersion)
@@ -1366,19 +1367,20 @@ $pgConnect = Page-Panel; $script:Into = $pgConnect
 [void](L "Same Wi-Fi. New code every connection." 42 60 400 20 $null $cDim)
 $pbQr = New-Object Windows.Forms.PictureBox
 $pbQr.SizeMode = "Zoom"; $pbQr.BackColor = [Drawing.Color]::White
-$pbQr.Location = New-Object Drawing.Point(232, 96); $pbQr.Size = New-Object Drawing.Size(166, 166)
+$pbQr.Location = New-Object Drawing.Point(204, 82); $pbQr.Size = New-Object Drawing.Size(222, 222)
 $pgConnect.Controls.Add($pbQr)
-$txtPc = T "" 205 272 220; $txtPc.ReadOnly = $true; $txtPc.TextAlign = "Center"
+$txtPc = T "" 70 312 490; $txtPc.ReadOnly = $true; $txtPc.TextAlign = "Center"; $txtPc.Font = New-Object Drawing.Font("Consolas", 9)
 $lblChip = New-Object Windows.Forms.Label
 $lblChip.Text = "Waiting for phone..."; $lblChip.TextAlign = "MiddleCenter"; $lblChip.ForeColor = $cText; $lblChip.BackColor = $cTint
-$lblChip.Location = New-Object Drawing.Point(225, 312); $lblChip.Size = New-Object Drawing.Size(180, 28)
+$lblChip.Location = New-Object Drawing.Point(225, 346); $lblChip.Size = New-Object Drawing.Size(180, 28)
 $gp = New-Object Drawing.Drawing2D.GraphicsPath
 $gp.AddArc(0, 0, 28, 28, 90, 180); $gp.AddArc(152, 0, 28, 28, 270, 180); $gp.CloseFigure()
 $lblChip.Region = New-Object Drawing.Region($gp)
 $pgConnect.Controls.Add($lblChip)
-$lblPhone = L "Not connected." 40 348 550 40 $null $cDim; $lblPhone.TextAlign = "TopCenter"
-$btnPair = B "New QR code" 150 396 150; $btnPair.BackColor = $cAccent
-$btnDisconnect = B "Disconnect" 330 396 150
+$lblPhone = L "Not connected." 40 380 550 36 $null $cDim; $lblPhone.TextAlign = "TopCenter"
+$btnPair = B "New QR code" 70 424 150; $btnPair.BackColor = $cAccent
+$btnDisconnect = B "Disconnect" 240 424 150
+$btnFind2 = B "Find phone" 410 424 150
 $txtIp = New-Object Windows.Forms.TextBox   # the phone's address; filled in by the phone's call, never shown
 
 # ----- page 1: Send
@@ -1426,7 +1428,7 @@ $btnFind = B "Search for phone" 40 98 170
 [void](L "Updates" 40 166 300 22 $fBold $cDim)
 $btnReleases = B "Open GitHub Releases" 40 192 200
 $btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/NightSend/releases" } catch {} })
-[void](L ("NightSend 1.1.0  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L ("NightSend 1.1.1  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
 [void](L "No pairing is saved. The key lives in memory only and is wiped when you press Disconnect or close the app." 40 272 550 44 $null $cDim)
 
 # ----- progress strip (under every page while sending or receiving)
@@ -1470,6 +1472,7 @@ $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 20
 $timer.Add_Tick({ On-Tick })
 
+$btnFind2.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false })
 $btnFind.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false })
 $btnPair.Add_Click({ $txtIp.Text = ""; New-PairQr })
 $btnDisconnect.Add_Click({

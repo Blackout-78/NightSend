@@ -26,6 +26,12 @@ public class PairCodeTest {
         assertNull(p.ip);
     }
 
+    @Test public void typedV4CodeWithSpacesCarriesPcAddress() {
+        PairCode p = PairCode.parse("N400 1122 3344 5566 7788 99aa bbcc ddee ff c0a8 0114");
+        assertEquals(S, p.secret);
+        assertEquals("192.168.1.20", p.ip);
+    }
+
     @Test public void garbageIsRejected() {
         assertNull(PairCode.parse("hello"));
         assertNull(PairCode.parse("N4" + S + "zzzzzzzz"));

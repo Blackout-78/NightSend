@@ -11,7 +11,7 @@ final class PairCode {
 
     static PairCode parse(String text) {
         if (text == null) return null;
-        String t = text.trim().toLowerCase(Locale.US);
+        String t = text.trim().toLowerCase(Locale.US).replace(" ", "").replace("-", "");
         if (t.length() == 42 && t.startsWith("n4") && Secure.isHex(t.substring(2, 34), 32) && Secure.isHex(t.substring(34), 8)) {
             String h = t.substring(34);
             String ip = Integer.parseInt(h.substring(0, 2), 16) + "." + Integer.parseInt(h.substring(2, 4), 16) + "."
@@ -19,7 +19,6 @@ final class PairCode {
             return new PairCode(t.substring(2, 34), ip);
         }
         if (t.startsWith("ns3:")) t = t.substring(4);
-        t = t.replace(" ", "").replace("-", "");
         return Secure.isHex(t, 32) ? new PairCode(t, null) : null;
     }
 }
