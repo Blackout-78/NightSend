@@ -11,7 +11,7 @@ jobs:
   shots:
     runs-on: windows-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -32,7 +32,13 @@ jobs:
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File pc\NightSend.ps1
           Get-ChildItem $env:NS_SHOT
           if (-not (Test-Path "$env:NS_SHOT\page4.png")) { throw "pictures not made" }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
-        with:
-          name: pc-pages
-          path: ${{ runner.temp }}\shots\*.png
+      - name: Put the pictures on the ci-shots branch (to look at them)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          git init -q && git checkout -q -b ci-shots && git add . 
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "window pictures"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" ci-shots
