@@ -32,4 +32,5 @@ if [ -z "$notes" ]; then
 fi
 
 printf "What's new:\n%s\n" "$notes"
-printf "\nMockup:\n![NightSend mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/android.png)\n" "${GITHUB_REPOSITORY:-Blackout-78/NightSend}"
+repo="${GITHUB_REPOSITORY:-Blackout-78/NightSend}"
+printf "\nMockups (approved design; this release fixes the connect step, the full new layout follows):\n\nAndroid\n![NightSend Android mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/android.png)\n\nWindows\n![NightSend Windows mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/windows.png)\n" "$repo" "$repo"

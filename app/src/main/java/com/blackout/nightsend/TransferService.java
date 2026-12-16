@@ -63,6 +63,7 @@ import java.util.concurrent.locks.ReentrantLock;
 public class TransferService extends Service {
 
     static final int PORT = 47800;
+    static final int PC_PORT = 47801;   // the PC listens here while its QR code is showing
     static final int MAX_WRONG = 3;        // wrong pairing tries before the pairing window is closed
     static final long PAIR_WINDOW_MS = 2 * 60 * 1000;   // a scanned QR code is valid this long, once
     static final long MIN_RESERVE = 16L * 1024 * 1024;   // always leave this much free on the phone
@@ -112,16 +113,33 @@ public class TransferService extends Service {
      * Returns false if the text is not a valid pairing secret.
      */
     static boolean armPairing(String text) {
-        String t = text == null ? "" : text.trim();
-        if (t.startsWith("NS3:")) t = t.substring(4);
-        t = t.replace(" ", "").replace("-", "").toLowerCase(Locale.US);
-        if (!Secure.isHex(t, 32)) return false;
-        pairSecret = t;
+        PairCode code = PairCode.parse(text);
+        if (code == null) return false;
+        pairSecret = code.secret;
         pairExpires = System.currentTimeMillis() + PAIR_WINDOW_MS;
         wrongTries = 0;
         WRONG_BY_IP.clear();
-        status = "Ready to pair. Press Find phone on the PC now (2 minutes).";
+        if (code.ip == null) {
+            status = "Ready to pair. Press Find phone on the PC now (2 minutes).";
+        } else {
+            status = "Telling the PC... (2 minutes)";
+            callPc(code.ip);
+        }
         return true;
+    }
+
+    /** Tells the PC "I scanned your code": the PC reads this phone's address from the call and connects straight back. */
+    static void callPc(String ip) {
+        new Thread(() -> {
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.connect(new InetSocketAddress(ip, PC_PORT), 3000);
+                s.getOutputStream().write("NSHI\n".getBytes("UTF-8"));
+                s.getOutputStream().flush();
+                status = "PC told. Connecting...";
+            } catch (Exception e) {
+                status = "Could not reach the PC at " + ip + ". Same Wi-Fi? Press New QR code on the PC and scan again.";
+            }
+        }, "ns-call-pc").start();
     }
 
     static void closePairing() { pairSecret = null; pairExpires = 0; wrongTries = 0; WRONG_BY_IP.clear(); }

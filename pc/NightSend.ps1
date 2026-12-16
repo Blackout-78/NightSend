@@ -1,4 +1,4 @@
-# NightSend PC (v3.0 - encrypted + QR pairing + tray + keeps folders / auto-sort / pick the phone folder + no freezing + auto-reconnect)
+# NightSend PC (v1.0.0 - QR carries the PC address, no searching - encrypted + QR pairing + tray + keeps folders / auto-sort / pick the phone folder + no freezing + auto-reconnect)
 # Sends a whole folder from this PC to the NightSend phone app.
 # Both devices on the same Wi-Fi: the PC finds the phone by itself, you pair once by scanning a QR code with the phone. No internet, no cloud, no extra downloads.
 # Skips files already on the phone, re-sends unfinished ones, phone checks every file's size.
@@ -182,6 +182,7 @@ public static class NsCrypto {
 
     public static string SelfTest() {
         if (NsQr.Check() != "ab58fb4308d7ab7a050645c269e34e918ef4a81b4a5477d5a9ac6e052257cd0a") return "FAIL: QR code picture is not what the reference makes";
+        try { NsQr.Encode(new byte[42]); } catch (Exception e) { return "FAIL: v4 QR payload (42 bytes) does not fit: " + e.Message; }
         TcpListener l = new TcpListener(IPAddress.Loopback, 0); l.Start();
         int port = ((IPEndPoint)l.LocalEndpoint).Port;
         string error = null; byte[] stored = null;
@@ -1094,10 +1095,32 @@ function Pick-PhoneFolder {
 }
 
 # ---------- pairing QR ----------
+# This PC's Wi-Fi address (the adapter that has a default gateway), as 4 bytes; $null if none.
+function Get-LocalIp {
+    try {
+        foreach ($c in (Get-NetIPConfiguration -ErrorAction SilentlyContinue)) {
+            if ($c.IPv4DefaultGateway -and $c.IPv4Address) { return [Net.IPAddress]::Parse([string]$c.IPv4Address[0].IPAddress).GetAddressBytes() }
+        }
+    } catch {}
+    return $null
+}
+$script:CallPort = 47801
+$script:HiIp = $null
 function Show-PairQr {
     $script:PairSecret = New-PairSecret
     $script:PairSecretAt = Get-Date
-    $mods = [NsQr]::Encode($Utf8.GetBytes("NS3:" + $script:PairSecret))
+    $script:HiIp = $null
+    # The QR holds this PC's address, so the phone calls the PC and the PC learns the phone's address from that call. No searching.
+    $ipb = Get-LocalIp
+    $script:Listener = $null
+    $payload = "NS3:" + $script:PairSecret
+    if ($ipb) {
+        try {
+            $script:Listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Any, $script:CallPort); $script:Listener.Start()
+            $payload = "N4" + $script:PairSecret + (($ipb | ForEach-Object { $_.ToString("x2") }) -join "")
+        } catch { $script:Listener = $null }
+    }
+    $mods = [NsQr]::Encode($Utf8.GetBytes($payload))
     $scale = 9; $quiet = 4; $n = 29
     $px = ($n + 2 * $quiet) * $scale
     $bmp = New-Object Drawing.Bitmap($px, $px)
@@ -1109,6 +1132,7 @@ function Show-PairQr {
     } }
     $black.Dispose(); $g.Dispose()
     $dlg = New-Object Windows.Forms.Form
+    $script:PairDlg = $dlg
     $dlg.Text = "Pair with the phone"; $dlg.ClientSize = New-Object Drawing.Size(380, ($px + 150))
     $dlg.BackColor = $cBg; $dlg.ForeColor = $cText; $dlg.Font = $fUi
     $dlg.FormBorderStyle = "FixedDialog"; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
@@ -1118,7 +1142,7 @@ function Show-PairQr {
     $pb.Location = New-Object Drawing.Point(([int]((380 - $px) / 2)), 12); $pb.Size = New-Object Drawing.Size($px, $px)
     $dlg.Controls.Add($pb)
     $help = New-Object Windows.Forms.Label
-    $help.Text = "On the phone open NightSend and tap 'Scan the PC's QR code', then point the camera at this picture. Then come back and press Find phone. This picture works once."
+    $help.Text = $(if ($script:Listener) { "On the phone open NightSend and tap 'Scan the PC's QR code', then point the camera at this picture. This window closes and connects by itself. The picture works once." } else { "On the phone open NightSend and tap 'Scan the PC's QR code', then point the camera at this picture. Then come back and press Find phone. This picture works once." })
     $help.Location = New-Object Drawing.Point(16, ($px + 20)); $help.Size = New-Object Drawing.Size(348, 60); $help.ForeColor = $cText
     $dlg.Controls.Add($help)
     $grp = ($script:PairSecret -replace "(.{4})(?=.)", '$1 ')
@@ -1131,7 +1155,20 @@ function Show-PairQr {
     $ok.Text = "Done"; $ok.Location = New-Object Drawing.Point(140, ($px + 112)); $ok.Size = New-Object Drawing.Size(100, 28)
     $ok.FlatStyle = "Flat"; $ok.BackColor = $cPanel; $ok.ForeColor = $cText; $ok.FlatAppearance.BorderColor = $cAccent
     $ok.DialogResult = "OK"; $dlg.AcceptButton = $ok; $dlg.Controls.Add($ok)
-    try { [void]$dlg.ShowDialog($form) } finally { $pb.Image = $null; $bmp.Dispose(); $dlg.Dispose() }
+    $tm = New-Object Windows.Forms.Timer
+    $tm.Interval = 300
+    $tm.Add_Tick({
+        if ($script:Listener -and $script:Listener.Pending()) {
+            try {
+                $cl = $script:Listener.AcceptTcpClient()
+                $script:HiIp = ([Net.IPEndPoint]$cl.Client.RemoteEndPoint).Address.ToString()
+                $cl.Close()
+                $script:PairDlg.DialogResult = "OK"; $script:PairDlg.Close()
+            } catch {}
+        }
+    })
+    if ($script:Listener) { $tm.Start() }
+    try { [void]$dlg.ShowDialog($form) } finally { $tm.Stop(); $tm.Dispose(); if ($script:Listener) { $script:Listener.Stop() }; $pb.Image = $null; $bmp.Dispose(); $dlg.Dispose() }
 }
 
 # ---------- receive from the phone ----------
@@ -1391,7 +1428,13 @@ $timer.Interval = 20
 $timer.Add_Tick({ On-Tick })
 
 $btnFind.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false })
-$btnPair.Add_Click({ Show-PairQr })
+$btnPair.Add_Click({
+    Show-PairQr
+    if ($script:HiIp) {   # the phone called: connect straight to it
+        $txtIp.Text = $script:HiIp; $script:HiIp = $null
+        Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false
+    }
+})
 $btnArchiveBrowse.Add_Click({
     $d = New-Object Windows.Forms.FolderBrowserDialog
     $d.SelectedPath = $txtArchive.Text
@@ -1445,7 +1488,7 @@ $form.Add_FormClosing({
     }
     $tray.Visible = $false; $tray.Dispose()
 })
-$form.Add_Shown({ Log "NightSend ready. First time: press Pair with QR, scan the picture with the NightSend phone app, then press Find phone."
+$form.Add_Shown({ Log "NightSend ready. Press Pair with QR and scan the picture with the NightSend phone app. It connects by itself."
     if ($script:PairKey) { Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false }
 })
 
