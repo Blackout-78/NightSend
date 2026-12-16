@@ -1306,31 +1306,31 @@ $form.BackColor = $cBg; $form.ForeColor = $cText; $form.Font = $fUi
 $form.FormBorderStyle = "FixedSingle"; $form.MaximizeBox = $false
 $form.StartPosition = "CenterScreen"
 
-$script:Host = $form
+$script:Into = $form
 function L($text, $x, $y, $w, $h, $font, $color) {
     $l = New-Object Windows.Forms.Label
     $l.Text = $text; $l.Location = New-Object Drawing.Point($x, $y); $l.Size = New-Object Drawing.Size($w, $h)
     if ($font) { $l.Font = $font }; if ($color) { $l.ForeColor = $color }
-    $script:Host.Controls.Add($l); $l
+    $script:Into.Controls.Add($l); $l
 }
 function B($text, $x, $y, $w) {
     $b = New-Object Windows.Forms.Button
     $b.Text = $text; $b.Location = New-Object Drawing.Point($x, $y); $b.Size = New-Object Drawing.Size($w, 32)
     $b.FlatStyle = "Flat"; $b.BackColor = $cPanel; $b.ForeColor = $cText
     $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(85,85,95)
-    $script:Host.Controls.Add($b); $b
+    $script:Into.Controls.Add($b); $b
 }
 function T($text, $x, $y, $w) {
     $t = New-Object Windows.Forms.TextBox
     $t.Text = $text; $t.Location = New-Object Drawing.Point($x, $y); $t.Size = New-Object Drawing.Size($w, 28)
     $t.BackColor = $cRail; $t.ForeColor = $cText; $t.BorderStyle = "FixedSingle"
-    $script:Host.Controls.Add($t); $t
+    $script:Into.Controls.Add($t); $t
 }
 function C($text, $x, $y, $w, $checked) {
     $c = New-Object Windows.Forms.CheckBox
     $c.Text = $text; $c.Checked = $checked
     $c.Location = New-Object Drawing.Point($x, $y); $c.Size = New-Object Drawing.Size($w, 26); $c.ForeColor = $cText
-    $script:Host.Controls.Add($c); $c
+    $script:Into.Controls.Add($c); $c
 }
 function Page-Panel() {
     $p = New-Object Windows.Forms.Panel
@@ -1361,7 +1361,7 @@ $lblVersion.Location = New-Object Drawing.Point(8, 508); $lblVersion.Size = New-
 $rail.Controls.Add($lblVersion)
 
 # ----- page 0: Connect
-$pgConnect = Page-Panel; $script:Host = $pgConnect
+$pgConnect = Page-Panel; $script:Into = $pgConnect
 [void](L "Connect to phone" 40 24 400 34 $fHead $cText)
 [void](L "Same Wi-Fi. New code every connection." 42 60 400 20 $null $cDim)
 $pbQr = New-Object Windows.Forms.PictureBox
@@ -1382,7 +1382,7 @@ $btnDisconnect = B "Disconnect" 330 396 150
 $txtIp = New-Object Windows.Forms.TextBox   # the phone's address; filled in by the phone's call, never shown
 
 # ----- page 1: Send
-$pgSend = Page-Panel; $script:Host = $pgSend
+$pgSend = Page-Panel; $script:Into = $pgSend
 [void](L "Send to phone" 40 24 400 34 $fHead $cText)
 [void](L "From this PC" 40 72 200 22 $fBold $cDim)
 $txtSrc = T "D:\BnM\TV & Movie\TV" 40 96 450
@@ -1399,7 +1399,7 @@ $btnSend = B "SEND" 40 340 150; $btnSend.BackColor = $cAccent; $btnSend.Font = $
 $btnStop = B "Stop" 200 340 110; $btnStop.Enabled = $false
 
 # ----- page 2: Sync (receive from the phone; folder sync comes later)
-$pgSync = Page-Panel; $script:Host = $pgSync
+$pgSync = Page-Panel; $script:Into = $pgSync
 [void](L "Sync" 40 24 400 34 $fHead $cText)
 [void](L "Receive the folder the phone chose to send. One-way folder sync comes in a later build." 40 64 560 40 $null $cDim)
 [void](L "Save on this PC:" 40 120 140 22 $null $cDim)
@@ -1408,7 +1408,7 @@ $btnRecvBrowse = B "Browse" 500 141 90
 $btnRecv = B "RECEIVE" 40 192 150; $btnRecv.BackColor = $cAccent; $btnRecv.Font = $fBold
 
 # ----- page 3: Log
-$pgLog = Page-Panel; $script:Host = $pgLog
+$pgLog = Page-Panel; $script:Into = $pgLog
 [void](L "Log" 40 24 400 34 $fHead $cText)
 $txtLog = New-Object Windows.Forms.TextBox
 $txtLog.Multiline = $true; $txtLog.ScrollBars = "Vertical"; $txtLog.ReadOnly = $true
@@ -1418,7 +1418,7 @@ $txtLog.Font = New-Object Drawing.Font("Consolas", 9)
 $pgLog.Controls.Add($txtLog)
 
 # ----- page 4: Settings
-$pgSet = Page-Panel; $script:Host = $pgSet
+$pgSet = Page-Panel; $script:Into = $pgSet
 [void](L "Settings" 40 24 400 34 $fHead $cText)
 [void](L "If the phone cannot call this PC" 40 72 400 22 $fBold $cDim)
 $btnFind = B "Search for phone" 40 98 170
@@ -1430,16 +1430,16 @@ $btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/Nig
 [void](L "No pairing is saved. The key lives in memory only and is wiped when you press Disconnect or close the app." 40 272 550 44 $null $cDim)
 
 # ----- progress strip (under every page while sending or receiving)
-$script:Host = $form
+$script:Into = $form
 $strip = New-Object Windows.Forms.Panel
 $strip.BackColor = $cBg; $strip.Location = New-Object Drawing.Point(130, 470); $strip.Size = New-Object Drawing.Size(630, 70)
-$form.Controls.Add($strip); $script:Host = $strip
+$form.Controls.Add($strip); $script:Into = $strip
 $bar = New-Object Windows.Forms.ProgressBar
 $bar.Location = New-Object Drawing.Point(40, 6); $bar.Size = New-Object Drawing.Size(550, 16); $bar.Maximum = 1000
 $strip.Controls.Add($bar)
 $lblStatus = L "Ready." 40 28 550 20 $null $cText
 $lblFile = L "" 40 48 550 20 $null $cDim
-$script:Host = $form
+$script:Into = $form
 
 $script:Pages = @($pgConnect, $pgSend, $pgSync, $pgLog, $pgSet)
 function Show-Page([int]$i) {
