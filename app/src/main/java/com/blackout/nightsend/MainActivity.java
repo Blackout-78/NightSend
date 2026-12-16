@@ -7,7 +7,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -60,7 +63,7 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     final List<File> volumes = new ArrayList<>();
 
-    TextView statusView, addrView, progressView, storageView, codeView, folderView, outboxView, sendProgressView, syncView, logView;
+    TextView chipView, statusView, addrView, progressView, storageView, codeView, folderView, outboxView, sendProgressView, syncView, logView;
     final LinearLayout[] pages = new LinearLayout[5];
     final ScrollView[] scrolls = new ScrollView[5];
     final TextView[] tabViews = new TextView[5];
@@ -87,18 +90,11 @@ public class MainActivity extends Activity {
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setBackgroundColor(BG);
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(16), dp(10), dp(16), dp(10));
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_launcher_foreground);
-        head.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        TextView title = text("NightSend", 22, TEXT);
+        TextView title = text("NightSend", 18, TEXT);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        title.setPadding(dp(8), 0, 0, 0);
-        head.addView(title);
-        shell.addView(head);
+        title.setBackgroundColor(Color.rgb(14, 14, 18));
+        title.setPadding(dp(16), dp(14), dp(16), dp(14));
+        shell.addView(title);   // top app bar
         View line = new View(this);
         line.setBackgroundColor(PANEL);
         shell.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
@@ -123,7 +119,7 @@ public class MainActivity extends Activity {
 
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(PANEL);
+        nav.setBackgroundColor(Color.rgb(14, 14, 18));
         String[] labels = {"Connect", "Send", "Sync", "Log", "Settings"};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
@@ -138,27 +134,63 @@ public class MainActivity extends Activity {
 
         // ---- Connect
         LinearLayout p0 = pages[0];
-        statusView = text("", 20, TEXT);
-        statusView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView heading = text("Connect to PC", 20, TEXT);   // page heading
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        p0.addView(heading);
+        FrameLayout scanFrame = new FrameLayout(this);        // scan frame
+        scanFrame.setBackgroundColor(Color.rgb(10, 10, 13));
+        scanFrame.addView(new Brackets(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView scanLabel = text("Tap to scan", 14, DIM);
+        scanLabel.setGravity(Gravity.CENTER);
+        scanFrame.addView(scanLabel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scanFrame.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_SCAN));
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(dp(220), dp(220));
+        fp.gravity = Gravity.CENTER_HORIZONTAL;
+        fp.setMargins(0, dp(12), 0, dp(4));
+        p0.addView(scanFrame, fp);
+        TextView hint = text("Point at the QR on your PC", 13, DIM);
+        hint.setGravity(Gravity.CENTER);
+        p0.addView(hint);
+        chipView = text("Waiting for QR…", 14, INK);          // status chip
+        chipView.setGravity(Gravity.CENTER);
+        chipView.setPadding(dp(18), dp(6), dp(18), dp(6));
+        LinearLayout.LayoutParams cpp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cpp.gravity = Gravity.CENTER_HORIZONTAL;
+        cpp.setMargins(0, dp(10), 0, dp(4));
+        p0.addView(chipView, cpp);
+        statusView = text("", 13, DIM);
+        statusView.setGravity(Gravity.CENTER);
         p0.addView(statusView);
-        progressView = text("", 15, DIM);
+        progressView = text("", 13, DIM);
+        progressView.setGravity(Gravity.CENTER);
         p0.addView(progressView);
-        p0.addView(header("CONNECT TO A PC"));
-        codeView = text("", 16, TEXT);
-        p0.addView(codeView);
-        Button scanButton = new Button(this);
-        scanButton.setText("Scan the PC's QR code");
-        scanButton.setTextColor(Color.WHITE);
-        scanButton.setBackgroundColor(ACCENT);
-        scanButton.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_SCAN));
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        sp.setMargins(0, dp(8), 0, 0);
-        p0.addView(scanButton, sp);
+        codeView = text("", 13, DIM);
         TextView typeBtn = text("No camera? Type the code instead", 13, INK);
+        typeBtn.setGravity(Gravity.CENTER);
         typeBtn.setOnClickListener(v -> typeCode());
         p0.addView(typeBtn);
-        TextView newCodeBtn = text("Disconnect and wipe the session", 13, INK);
-        newCodeBtn.setOnClickListener(v -> new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        LinearLayout saveRow = new LinearLayout(this);        // save-folder row
+        saveRow.setOrientation(LinearLayout.HORIZONTAL);
+        saveRow.setGravity(Gravity.CENTER_VERTICAL);
+        saveRow.setBackgroundColor(PANEL);
+        saveRow.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout saveText = new LinearLayout(this);
+        saveText.setOrientation(LinearLayout.VERTICAL);
+        saveText.addView(text("Saving to", 11, DIM));
+        folderView = text("", 14, TEXT);
+        saveText.addView(folderView);
+        saveRow.addView(saveText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView change = text("Change", 13, INK);
+        change.setOnClickListener(v -> chooseFolder());
+        saveRow.addView(change);
+        LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srp.setMargins(0, dp(14), 0, 0);
+        p0.addView(saveRow, srp);
+        Button disconnect = new Button(this);                 // disconnect button
+        disconnect.setText("Disconnect");
+        disconnect.setTextColor(TEXT);
+        disconnect.setBackgroundColor(Color.rgb(42, 42, 50));
+        disconnect.setOnClickListener(v -> new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Disconnect and wipe?")
                 .setMessage("The session key is wiped now. The next connection needs a new QR scan.")
                 .setPositiveButton("Wipe", (d, w) -> {
@@ -167,12 +199,9 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show());
-        p0.addView(newCodeBtn);
-        p0.addView(header("PHONE ADDRESS"));
-        addrView = text("", 16, TEXT);
-        addrView.setTypeface(Typeface.MONOSPACE);
-        p0.addView(addrView);
-        p0.addView(text("Every connection needs a fresh QR scan. After a drop or sleep you have 2 minutes to resume.", 14, DIM));
+        LinearLayout.LayoutParams dcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        dcp.setMargins(0, dp(14), 0, 0);
+        p0.addView(disconnect, dcp);
 
         // ---- Send
         LinearLayout p1 = pages[1];
@@ -218,10 +247,7 @@ public class MainActivity extends Activity {
 
         // ---- Settings
         LinearLayout p4 = pages[4];
-        p4.addView(header("SAVE TO (folder on this phone)"));
-        folderView = text("", 16, TEXT);
-        folderView.setTypeface(Typeface.MONOSPACE);
-        p4.addView(folderView);
+        p4.addView(header("SAVE FOLDER (shown on the Connect screen)"));
         Button chooseButton = new Button(this);
         chooseButton.setText("Choose folder");
         chooseButton.setTextColor(Color.WHITE);
@@ -240,6 +266,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         gp.setMargins(0, dp(12), 0, 0);
         p4.addView(grantButton, gp);
+        p4.addView(header("PHONE ADDRESS"));
+        addrView = text("", 16, TEXT);
+        addrView.setTypeface(Typeface.MONOSPACE);
+        p4.addView(addrView);
         p4.addView(header("BACKGROUND"));
         p4.addView(text("NightSend keeps receiving with the screen off or this app closed. Stop it from the notification. Closing it wipes the session key.", 14, DIM));
         p4.addView(header("SECURITY"));
@@ -316,7 +346,17 @@ public class MainActivity extends Activity {
     final Runnable refresher = new Runnable() {
         @Override public void run() {
             statusView.setText(TransferService.status);
-            statusView.setTextColor(TransferService.connected ? GOOD : TEXT);
+            long pairLeft = (TransferService.pairExpires - System.currentTimeMillis()) / 1000;
+            boolean pairing = TransferService.pairSecret != null && pairLeft > 0;
+            String chip = TransferService.connected ? "Connected" : pairing ? "Pairing · " + pairLeft + " s" : "Waiting for QR…";
+            int chipColor = TransferService.connected ? GOOD : pairing ? TEXT : INK;
+            chipView.setText(chip);
+            chipView.setTextColor(chipColor);
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setCornerRadius(dp(20));
+            chipBg.setColor(Color.rgb(42, 18, 22));
+            chipBg.setStroke(dp(1), TransferService.connected ? GOOD : ACCENT);
+            chipView.setBackground(chipBg);
             if (TransferService.connected && TransferService.curSize > 0) {
                 progressView.setText(String.format(Locale.US, "%s\n%s of %s   |   this session: %d received, %d sent",
                         TransferService.currentFile, TransferService.fmt(TransferService.curDone),
@@ -349,8 +389,9 @@ public class MainActivity extends Activity {
         tab = i;
         for (int k = 0; k < scrolls.length; k++) {
             scrolls[k].setVisibility(k == i ? View.VISIBLE : View.GONE);
-            tabViews[k].setTextColor(k == i ? INK : DIM);
+            tabViews[k].setTextColor(k == i ? Color.WHITE : DIM);
             tabViews[k].setTypeface(Typeface.DEFAULT, k == i ? Typeface.BOLD : Typeface.NORMAL);
+            tabViews[k].setBackgroundColor(k == i ? Color.rgb(42, 18, 22) : Color.TRANSPARENT);
         }
         if (i == 3) refreshLog();
     }
@@ -375,6 +416,24 @@ public class MainActivity extends Activity {
         t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         t.setPadding(0, dp(22), 0, dp(6));
         return t;
+    }
+
+    /** The four crimson corners of the scan frame. */
+    static class Brackets extends View {
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Brackets(Context c) {
+            super(c);
+            paint.setColor(ACCENT);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(c.getResources().getDisplayMetrics().density * 3);
+        }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight(), n = 36 * getResources().getDisplayMetrics().density, o = paint.getStrokeWidth() / 2;
+            cv.drawLine(o, o, n, o, paint); cv.drawLine(o, o, o, n, paint);
+            cv.drawLine(w - n, o, w - o, o, paint); cv.drawLine(w - o, o, w - o, n, paint);
+            cv.drawLine(o, h - o, n, h - o, paint); cv.drawLine(o, h - n, o, h - o, paint);
+            cv.drawLine(w - n, h - o, w - o, h - o, paint); cv.drawLine(w - o, h - n, w - o, h - o, paint);
+        }
     }
 
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }

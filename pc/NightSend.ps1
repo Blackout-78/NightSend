@@ -509,16 +509,9 @@ $Port = 47800
 $CodeDir = Join-Path $env:APPDATA "NightSend"
 $KeyFile = Join-Path $CodeDir "pairing-key.dat"
 try { [void](New-Item -ItemType Directory -Force -Path $CodeDir) } catch {}
-$script:PairKey = $null
-try {
-    if (Test-Path -LiteralPath $KeyFile) {
-        $script:PairKey = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($KeyFile), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
-    }
-} catch { $script:PairKey = $null }
-function Save-PairKey($key) {
-    $script:PairKey = $key
-    try { [IO.File]::WriteAllBytes($KeyFile, [Security.Cryptography.ProtectedData]::Protect($key, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)) } catch {}
-}
+$script:PairKey = $null   # the session key lives in memory only; an old saved key file is removed
+try { Remove-Item -LiteralPath $KeyFile -Force -ErrorAction SilentlyContinue } catch {}
+function Save-PairKey($key) { $script:PairKey = $key }
 $script:PairSecret = $null; $script:PairSecretAt = $null
 function New-PairSecret {
     $b = New-Object byte[] 16
@@ -527,8 +520,7 @@ function New-PairSecret {
 }
 $StrictFile = Join-Path $CodeDir "strict.flag"
 $script:Strict = $false
-try { $script:Strict = Test-Path -LiteralPath $StrictFile } catch {}
-if ($script:Strict) { $script:PairKey = $null }   # strict: nothing is remembered between sessions
+try { Remove-Item -LiteralPath $StrictFile -Force -ErrorAction SilentlyContinue } catch {}
 function Forget-PairKey { $script:PairKey = $null; try { Remove-Item -LiteralPath $KeyFile -Force -ErrorAction SilentlyContinue } catch {} }
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:Tcp = $null; $script:Ns = $null; $script:Rd = $null
@@ -543,11 +535,13 @@ $script:Retries = 0; $script:RetryAt = $null; $script:LastProgress = Get-Date
 $script:Buf = New-Object byte[] (1MB)
 
 # ---------- colours ----------
-$cBg     = [Drawing.Color]::FromArgb(0,0,0)
-$cPanel  = [Drawing.Color]::FromArgb(28,28,28)
-$cText   = [Drawing.Color]::FromArgb(220,220,225)
-$cDim    = [Drawing.Color]::FromArgb(130,130,140)
-$cAccent = [Drawing.Color]::FromArgb(35,41,93)
+$cBg     = [Drawing.Color]::FromArgb(28,28,34)
+$cPanel  = [Drawing.Color]::FromArgb(42,42,50)
+$cRail   = [Drawing.Color]::FromArgb(20,20,26)
+$cTint   = [Drawing.Color]::FromArgb(42,18,22)
+$cText   = [Drawing.Color]::FromArgb(232,232,236)
+$cDim    = [Drawing.Color]::FromArgb(154,154,164)
+$cAccent = [Drawing.Color]::FromArgb(192,40,60)
 $cBad    = [Drawing.Color]::FromArgb(220,70,80)
 $cGood   = [Drawing.Color]::FromArgb(90,170,110)
 $fUi     = New-Object Drawing.Font("Segoe UI", 10)
@@ -601,8 +595,8 @@ function Say-Hello {
         $e = $_.Exception
         while ($e.InnerException) { $e = $e.InnerException }
         if ($e -is [NsAuthException]) {
-            if ($e.Reply -eq "ERR auth") { throw "The phone does not know this PC (forgotten, strict mode on the phone, or not your phone). Press 'Pair with QR' and scan it on the phone." }
-            if ($e.Reply -eq "ERR code") { $script:PairSecret = $null; throw "The phone did not accept the pairing. On the phone tap 'Scan the PC's QR code' first, then press Find phone. If it still fails press 'Pair with QR' again for a new picture." }
+            if ($e.Reply -eq "ERR auth") { Forget-PairKey; throw "Session ended (more than 2 minutes since the last link). Scan the new QR code on the phone." }
+            if ($e.Reply -eq "ERR code") { $script:PairSecret = $null; throw "The phone did not accept the pairing. On the phone tap 'Scan the PC's QR code' first. If it still fails press New QR code and scan again." }
             throw "The phone has an older NightSend. Install the newest NightSend.apk from Releases."
         }
         throw $e.Message
@@ -611,7 +605,7 @@ function Say-Hello {
     $script:Rd = New-Object IO.StreamReader($sec, $Utf8)
     $script:PairSecret = $null   # the QR secret works once
     # strict mode: the key is not kept, the next session needs a new QR
-    if ($script:Strict) { Forget-PairKey } elseif ($newKey -and (-not $script:PairKey -or -not [NsCrypto]::Equal([byte[]]$newKey, [byte[]]$script:PairKey))) { Save-PairKey $newKey }
+    if ($newKey -and (-not $script:PairKey -or -not [NsCrypto]::Equal([byte[]]$newKey, [byte[]]$script:PairKey))) { Save-PairKey $newKey }
     Send-Line "HELLO"
     $r = $script:Rd.ReadLine()
     if (-not $r -or -not $r.StartsWith("NIGHTSEND|")) { throw "Not a NightSend phone." }
@@ -669,6 +663,7 @@ function Set-Busy([bool]$busy) {
     $btnBrowse.Enabled = -not $busy; $btnStop.Enabled = $busy; $btnPick.Enabled = -not $busy
     $chkRoot.Enabled = -not $busy; $chkSort.Enabled = -not $busy
     $btnRecv.Enabled = -not $busy; $btnRecvBrowse.Enabled = -not $busy
+    if ($strip) { $strip.Visible = ($busy -or $pgSend.Visible -or $pgSync.Visible) }
 }
 
 # ---------- connect ----------
@@ -680,6 +675,7 @@ function Connect-Phone {
     if (-not $ip) {
         $lblPhone.Text = "Phone not found. Open NightSend on the phone and make sure the phone and this PC are on the same Wi-Fi."
         $lblPhone.ForeColor = $cBad
+        Set-Chip "Not connected" "bad"
         return $false
     }
     try {
@@ -692,17 +688,22 @@ function Connect-Phone {
         $lblPhone.Text = "Connected: {0}  -  {1} free  -  saving to {2}" -f $h.Model, (Fmt $h.Free), $h.Path
         $lblPhone.ForeColor = $cGood
         Log "Connected to $($h.Model) at $ip."
+        Set-Chip "Connected" "good"
         if (-not $h.StorageOk) {
             $lblPhone.Text = "Connected, but the phone app needs storage permission. Tap 'Allow NightSend to save files' on the phone."
             $lblPhone.ForeColor = $cBad
+            Set-Chip "Needs permission" "bad"
             Close-Conn
             return $false
         }
         return $true
     } catch {
-        $lblPhone.Text = "Could not connect: " + $_.Exception.Message
+        $em = $_.Exception.Message
+        $lblPhone.Text = "Could not connect: " + $em
         $lblPhone.ForeColor = $cBad
+        Set-Chip "Not connected" "bad"
         Close-Conn
+        if ($em -like "*new QR*") { New-PairQr; $lblPhone.Text = $em; $lblPhone.ForeColor = $cBad; Set-Chip "Session ended" "bad" }
         return $false
     }
 }
@@ -1094,7 +1095,7 @@ function Pick-PhoneFolder {
     }
 }
 
-# ---------- pairing QR ----------
+# ---------- pairing QR (shown on the Connect page) ----------
 # This PC's Wi-Fi address (the adapter that has a default gateway), as 4 bytes; $null if none.
 function Get-LocalIp {
     try {
@@ -1105,14 +1106,20 @@ function Get-LocalIp {
     return $null
 }
 $script:CallPort = 47801
-$script:HiIp = $null
-function Show-PairQr {
+$script:Listener = $null
+function Stop-PairListener { try { if ($script:Listener) { $script:Listener.Stop() } } catch {}; $script:Listener = $null }
+function Set-Chip([string]$text, [string]$state) {
+    $lblChip.Text = $text
+    if ($state -eq "good") { $lblChip.ForeColor = $cGood; $lblChip.BackColor = [Drawing.Color]::FromArgb(20,40,30) }
+    elseif ($state -eq "bad") { $lblChip.ForeColor = $cBad; $lblChip.BackColor = $cTint }
+    else { $lblChip.ForeColor = [Drawing.Color]::FromArgb(255,179,189); $lblChip.BackColor = $cTint }
+}
+# A fresh code: the QR holds this PC's address, so the phone calls the PC and the PC learns the phone's address from that call. No searching.
+function New-PairQr {
+    Stop-PairListener
     $script:PairSecret = New-PairSecret
     $script:PairSecretAt = Get-Date
-    $script:HiIp = $null
-    # The QR holds this PC's address, so the phone calls the PC and the PC learns the phone's address from that call. No searching.
     $ipb = Get-LocalIp
-    $script:Listener = $null
     $payload = "NS3:" + $script:PairSecret
     if ($ipb) {
         try {
@@ -1121,7 +1128,7 @@ function Show-PairQr {
         } catch { $script:Listener = $null }
     }
     $mods = [NsQr]::Encode($Utf8.GetBytes($payload))
-    $scale = 9; $quiet = 4; $n = 29
+    $scale = 5; $quiet = 2; $n = 29
     $px = ($n + 2 * $quiet) * $scale
     $bmp = New-Object Drawing.Bitmap($px, $px)
     $g = [Drawing.Graphics]::FromImage($bmp)
@@ -1131,44 +1138,12 @@ function Show-PairQr {
         if ($mods[$r, $c]) { $g.FillRectangle($black, ($c + $quiet) * $scale, ($r + $quiet) * $scale, $scale, $scale) }
     } }
     $black.Dispose(); $g.Dispose()
-    $dlg = New-Object Windows.Forms.Form
-    $script:PairDlg = $dlg
-    $dlg.Text = "Pair with the phone"; $dlg.ClientSize = New-Object Drawing.Size(380, ($px + 150))
-    $dlg.BackColor = $cBg; $dlg.ForeColor = $cText; $dlg.Font = $fUi
-    $dlg.FormBorderStyle = "FixedDialog"; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
-    $dlg.StartPosition = "CenterParent"
-    $pb = New-Object Windows.Forms.PictureBox
-    $pb.Image = $bmp; $pb.SizeMode = "Zoom"
-    $pb.Location = New-Object Drawing.Point(([int]((380 - $px) / 2)), 12); $pb.Size = New-Object Drawing.Size($px, $px)
-    $dlg.Controls.Add($pb)
-    $help = New-Object Windows.Forms.Label
-    $help.Text = $(if ($script:Listener) { "On the phone open NightSend and tap 'Scan the PC's QR code', then point the camera at this picture. This window closes and connects by itself. The picture works once." } else { "On the phone open NightSend and tap 'Scan the PC's QR code', then point the camera at this picture. Then come back and press Find phone. This picture works once." })
-    $help.Location = New-Object Drawing.Point(16, ($px + 20)); $help.Size = New-Object Drawing.Size(348, 60); $help.ForeColor = $cText
-    $dlg.Controls.Add($help)
-    $grp = ($script:PairSecret -replace "(.{4})(?=.)", '$1 ')
-    $txt = New-Object Windows.Forms.Label
-    $txt.Text = "No camera? On the phone choose 'Type the code instead':`n" + $grp
-    $txt.Location = New-Object Drawing.Point(16, ($px + 84)); $txt.Size = New-Object Drawing.Size(348, 44); $txt.ForeColor = $cDim
-    $txt.Font = New-Object Drawing.Font("Consolas", 9)
-    $dlg.Controls.Add($txt)
-    $ok = New-Object Windows.Forms.Button
-    $ok.Text = "Done"; $ok.Location = New-Object Drawing.Point(140, ($px + 112)); $ok.Size = New-Object Drawing.Size(100, 28)
-    $ok.FlatStyle = "Flat"; $ok.BackColor = $cPanel; $ok.ForeColor = $cText; $ok.FlatAppearance.BorderColor = $cAccent
-    $ok.DialogResult = "OK"; $dlg.AcceptButton = $ok; $dlg.Controls.Add($ok)
-    $tm = New-Object Windows.Forms.Timer
-    $tm.Interval = 300
-    $tm.Add_Tick({
-        if ($script:Listener -and $script:Listener.Pending()) {
-            try {
-                $cl = $script:Listener.AcceptTcpClient()
-                $script:HiIp = ([Net.IPEndPoint]$cl.Client.RemoteEndPoint).Address.ToString()
-                $cl.Close()
-                $script:PairDlg.DialogResult = "OK"; $script:PairDlg.Close()
-            } catch {}
-        }
-    })
-    if ($script:Listener) { $tm.Start() }
-    try { [void]$dlg.ShowDialog($form) } finally { $tm.Stop(); $tm.Dispose(); if ($script:Listener) { $script:Listener.Stop() }; $pb.Image = $null; $bmp.Dispose(); $dlg.Dispose() }
+    $old = $pbQr.Image; $pbQr.Image = $bmp; if ($old) { $old.Dispose() }
+    if ($ipb) { $txtPc.Text = ($ipb -join ".") + " : " + $script:CallPort } else { $txtPc.Text = "No Wi-Fi address found" }
+    Set-Chip "Waiting for phone..." "wait"
+    if ($script:Listener) { $lblPhone.Text = "On the phone open NightSend and tap Scan. It connects by itself." }
+    else { $lblPhone.Text = "No Wi-Fi found. Scan the QR, then press Search for phone in Settings." }
+    $lblPhone.ForeColor = $cDim
 }
 
 # ---------- receive from the phone ----------
@@ -1326,114 +1301,181 @@ function Start-Receive {
 $BuildStamp = "build dev"   # the build replaces this line with the real build number and commit
 $form = New-Object Windows.Forms.Form
 $form.Text = "NightSend"
-$form.ClientSize = New-Object Drawing.Size(720, 764)
+$form.ClientSize = New-Object Drawing.Size(760, 540)
 $form.BackColor = $cBg; $form.ForeColor = $cText; $form.Font = $fUi
 $form.FormBorderStyle = "FixedSingle"; $form.MaximizeBox = $false
 $form.StartPosition = "CenterScreen"
 
+$script:Host = $form
 function L($text, $x, $y, $w, $h, $font, $color) {
     $l = New-Object Windows.Forms.Label
     $l.Text = $text; $l.Location = New-Object Drawing.Point($x, $y); $l.Size = New-Object Drawing.Size($w, $h)
     if ($font) { $l.Font = $font }; if ($color) { $l.ForeColor = $color }
-    $form.Controls.Add($l); $l
+    $script:Host.Controls.Add($l); $l
 }
 function B($text, $x, $y, $w) {
     $b = New-Object Windows.Forms.Button
     $b.Text = $text; $b.Location = New-Object Drawing.Point($x, $y); $b.Size = New-Object Drawing.Size($w, 32)
     $b.FlatStyle = "Flat"; $b.BackColor = $cPanel; $b.ForeColor = $cText
-    $b.FlatAppearance.BorderColor = $cAccent
-    $form.Controls.Add($b); $b
+    $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(85,85,95)
+    $script:Host.Controls.Add($b); $b
 }
 function T($text, $x, $y, $w) {
     $t = New-Object Windows.Forms.TextBox
     $t.Text = $text; $t.Location = New-Object Drawing.Point($x, $y); $t.Size = New-Object Drawing.Size($w, 28)
-    $t.BackColor = $cPanel; $t.ForeColor = $cText; $t.BorderStyle = "FixedSingle"
-    $form.Controls.Add($t); $t
+    $t.BackColor = $cRail; $t.ForeColor = $cText; $t.BorderStyle = "FixedSingle"
+    $script:Host.Controls.Add($t); $t
 }
+function C($text, $x, $y, $w, $checked) {
+    $c = New-Object Windows.Forms.CheckBox
+    $c.Text = $text; $c.Checked = $checked
+    $c.Location = New-Object Drawing.Point($x, $y); $c.Size = New-Object Drawing.Size($w, 26); $c.ForeColor = $cText
+    $script:Host.Controls.Add($c); $c
+}
+function Page-Panel() {
+    $p = New-Object Windows.Forms.Panel
+    $p.BackColor = $cBg; $p.Location = New-Object Drawing.Point(130, 0); $p.Size = New-Object Drawing.Size(630, 470); $p.Visible = $false
+    $form.Controls.Add($p); $p
+}
+$fHead = New-Object Drawing.Font("Segoe UI Semibold", 16)
 
-[void](L "NIGHTSEND" 20 14 400 44 (New-Object Drawing.Font("Segoe UI Black", 24)) $cText)
-[void](L "Pair once with a QR code  -  no cloud, no internet" 22 58 660 22 $null $cDim)
-$line = New-Object Windows.Forms.Panel; $line.BackColor = $cAccent
-$line.Location = New-Object Drawing.Point(20, 86); $line.Size = New-Object Drawing.Size(680, 2); $form.Controls.Add($line)
+# ----- side rail (names: Connect, Send, Sync, Log, Settings) with the version stamp bottom-left
+$rail = New-Object Windows.Forms.Panel
+$rail.BackColor = $cRail; $rail.Location = New-Object Drawing.Point(0, 0); $rail.Size = New-Object Drawing.Size(130, 540)
+$form.Controls.Add($rail)
+$script:RailItems = @(); $script:RailBars = @()
+$railNames = "Connect", "Send", "Sync", "Log", "Settings"
+for ($i = 0; $i -lt 5; $i++) {
+    $it = New-Object Windows.Forms.Label
+    $it.Text = $railNames[$i]; $it.Tag = $i; $it.Font = $fUi
+    $it.Location = New-Object Drawing.Point(0, (12 + $i * 40)); $it.Size = New-Object Drawing.Size(130, 36)
+    $it.TextAlign = "MiddleLeft"; $it.Padding = New-Object Windows.Forms.Padding(16, 0, 0, 0); $it.Cursor = "Hand"
+    $it.ForeColor = $cDim; $it.BackColor = $cRail
+    $it.Add_Click({ Show-Page ([int]$this.Tag) })
+    $rail.Controls.Add($it); $script:RailItems += $it
+}
+$lblVersion = New-Object Windows.Forms.Label
+$lblVersion.Text = "v1.0.0 " + [char]0x00B7 + " " + $BuildStamp
+$lblVersion.ForeColor = $cDim; $lblVersion.Font = New-Object Drawing.Font("Segoe UI", 8)
+$lblVersion.Location = New-Object Drawing.Point(8, 508); $lblVersion.Size = New-Object Drawing.Size(120, 24)
+$rail.Controls.Add($lblVersion)
 
-[void](L "1  PHONE" 20 102 200 22 $fBold $cDim)
-$btnFind = B "Find phone" 20 126 150
-[void](L "Address (auto):" 182 132 64 22 $null $cDim)
-$txtIp = T "" 248 129 150
-$btnPair = B "Pair with QR" 410 126 150
-[void](L "(once per phone)" 568 132 130 22 $null $cDim)
-$lblPhone = L "Not connected." 20 164 380 40 $null $cDim
-$chkStrict = New-Object Windows.Forms.CheckBox
-$chkStrict.Text = "Strict: new QR for every session"; $chkStrict.Checked = $script:Strict
-$chkStrict.Location = New-Object Drawing.Point(410, 166); $chkStrict.Size = New-Object Drawing.Size(290, 26); $chkStrict.ForeColor = $cText
-$form.Controls.Add($chkStrict)
-$chkStrict.Add_CheckedChanged({
-    $script:Strict = $chkStrict.Checked
-    try {
-        if ($script:Strict) { [IO.File]::WriteAllText($StrictFile, "1"); Forget-PairKey }
-        else { Remove-Item -LiteralPath $StrictFile -Force -ErrorAction SilentlyContinue }
-    } catch {}
-})
+# ----- page 0: Connect
+$pgConnect = Page-Panel; $script:Host = $pgConnect
+[void](L "Connect to phone" 40 24 400 34 $fHead $cText)
+[void](L "Same Wi-Fi. New code every connection." 42 60 400 20 $null $cDim)
+$pbQr = New-Object Windows.Forms.PictureBox
+$pbQr.SizeMode = "Zoom"; $pbQr.BackColor = [Drawing.Color]::White
+$pbQr.Location = New-Object Drawing.Point(232, 96); $pbQr.Size = New-Object Drawing.Size(166, 166)
+$pgConnect.Controls.Add($pbQr)
+$txtPc = T "" 205 272 220; $txtPc.ReadOnly = $true; $txtPc.TextAlign = "Center"
+$lblChip = New-Object Windows.Forms.Label
+$lblChip.Text = "Waiting for phone..."; $lblChip.TextAlign = "MiddleCenter"; $lblChip.ForeColor = $cText; $lblChip.BackColor = $cTint
+$lblChip.Location = New-Object Drawing.Point(225, 312); $lblChip.Size = New-Object Drawing.Size(180, 28)
+$gp = New-Object Drawing.Drawing2D.GraphicsPath
+$gp.AddArc(0, 0, 28, 28, 90, 180); $gp.AddArc(152, 0, 28, 28, 270, 180); $gp.CloseFigure()
+$lblChip.Region = New-Object Drawing.Region($gp)
+$pgConnect.Controls.Add($lblChip)
+$lblPhone = L "Not connected." 40 348 550 40 $null $cDim; $lblPhone.TextAlign = "TopCenter"
+$btnPair = B "New QR code" 150 396 150; $btnPair.BackColor = $cAccent
+$btnDisconnect = B "Disconnect" 330 396 150
+$txtIp = New-Object Windows.Forms.TextBox   # the phone's address; filled in by the phone's call, never shown
 
-[void](L "2  SEND FROM (this PC)" 20 210 300 22 $fBold $cDim)
-$txtSrc = T "D:\BnM\TV & Movie\TV" 20 234 560
-$btnBrowse = B "Browse" 590 231 110
-[void](L "Put it in (phone):" 20 268 126 22 $null $cDim)
-$txtDest = T "(the phone's save folder)" 148 264 426
-$txtDest.ReadOnly = $true
-$btnPick = B "Pick on phone" 584 261 116
-$chkRoot = New-Object Windows.Forms.CheckBox
-$chkRoot.Text = "Make a folder with its name"; $chkRoot.Checked = $true
-$chkRoot.Location = New-Object Drawing.Point(20, 298); $chkRoot.Size = New-Object Drawing.Size(240, 26); $chkRoot.ForeColor = $cText
-$form.Controls.Add($chkRoot)
-$chkSort = New-Object Windows.Forms.CheckBox
-$chkSort.Text = "Auto-sort loose files by name (Show / Season)"; $chkSort.Checked = $true
-$chkSort.Location = New-Object Drawing.Point(270, 298); $chkSort.Size = New-Object Drawing.Size(430, 26); $chkSort.ForeColor = $cText
-$form.Controls.Add($chkSort)
+# ----- page 1: Send
+$pgSend = Page-Panel; $script:Host = $pgSend
+[void](L "Send to phone" 40 24 400 34 $fHead $cText)
+[void](L "From this PC" 40 72 200 22 $fBold $cDim)
+$txtSrc = T "D:\BnM\TV & Movie\TV" 40 96 450
+$btnBrowse = B "Browse" 500 93 90
+[void](L "Put it in (phone):" 40 136 130 22 $null $cDim)
+$txtDest = T "(the phone's save folder)" 40 160 450; $txtDest.ReadOnly = $true
+$btnPick = B "Pick on phone" 500 157 110
+$chkRoot = C "Make a folder with its name" 40 202 250 $true
+$chkSort = C "Auto-sort loose files by name (Show / Season)" 40 232 400 $true
+$chkArchive = C "After a clean send, archive the folder to:" 40 262 300 $false
+$txtArchive = T "D:\BnM\Sent to phone" 40 292 450
+$btnArchiveBrowse = B "Browse" 500 289 90
+$btnSend = B "SEND" 40 340 150; $btnSend.BackColor = $cAccent; $btnSend.Font = $fBold
+$btnStop = B "Stop" 200 340 110; $btnStop.Enabled = $false
 
-$chkArchive = New-Object Windows.Forms.CheckBox
-$chkArchive.Text = "After a clean send, archive the folder to:"; $chkArchive.Checked = $false
-$chkArchive.Location = New-Object Drawing.Point(20, 332); $chkArchive.Size = New-Object Drawing.Size(290, 26); $chkArchive.ForeColor = $cText
-$form.Controls.Add($chkArchive)
-$txtArchive = T "D:\BnM\Sent to phone" 312 330 268
-$btnArchiveBrowse = B "Browse" 590 327 110
+# ----- page 2: Sync (receive from the phone; folder sync comes later)
+$pgSync = Page-Panel; $script:Host = $pgSync
+[void](L "Sync" 40 24 400 34 $fHead $cText)
+[void](L "Receive the folder the phone chose to send. One-way folder sync comes in a later build." 40 64 560 40 $null $cDim)
+[void](L "Save on this PC:" 40 120 140 22 $null $cDim)
+$txtRecv = T (Join-Path ([Environment]::GetFolderPath("UserProfile")) "Downloads\From phone") 40 144 450
+$btnRecvBrowse = B "Browse" 500 141 90
+$btnRecv = B "RECEIVE" 40 192 150; $btnRecv.BackColor = $cAccent; $btnRecv.Font = $fBold
 
-$btnSend = B "SEND" 20 368 150
-$btnSend.BackColor = $cAccent; $btnSend.Font = $fBold
-$btnStop = B "Stop" 180 368 110; $btnStop.Enabled = $false
-
-[void](L "3  RECEIVE FROM PHONE (the folder the phone chose to send)" 20 410 600 22 $fBold $cDim)
-[void](L "Save on this PC:" 20 442 126 22 $null $cDim)
-$txtRecv = T (Join-Path ([Environment]::GetFolderPath("UserProfile")) "Downloads\From phone") 148 438 426
-$btnRecvBrowse = B "Browse" 584 435 116
-$btnRecv = B "RECEIVE" 20 474 150
-$btnRecv.BackColor = $cAccent; $btnRecv.Font = $fBold
-
-$bar = New-Object Windows.Forms.ProgressBar
-$bar.Location = New-Object Drawing.Point(20, 522); $bar.Size = New-Object Drawing.Size(680, 18); $bar.Maximum = 1000
-$form.Controls.Add($bar)
-$lblStatus = L "Ready." 20 546 680 22 $null $cText
-$lblFile = L "" 20 568 680 22 $null $cDim
-
+# ----- page 3: Log
+$pgLog = Page-Panel; $script:Host = $pgLog
+[void](L "Log" 40 24 400 34 $fHead $cText)
 $txtLog = New-Object Windows.Forms.TextBox
 $txtLog.Multiline = $true; $txtLog.ScrollBars = "Vertical"; $txtLog.ReadOnly = $true
-$txtLog.Location = New-Object Drawing.Point(20, 598); $txtLog.Size = New-Object Drawing.Size(680, 128)
-$txtLog.BackColor = $cPanel; $txtLog.ForeColor = $cDim; $txtLog.BorderStyle = "FixedSingle"
+$txtLog.Location = New-Object Drawing.Point(40, 72); $txtLog.Size = New-Object Drawing.Size(550, 380)
+$txtLog.BackColor = $cRail; $txtLog.ForeColor = $cDim; $txtLog.BorderStyle = "FixedSingle"
 $txtLog.Font = New-Object Drawing.Font("Consolas", 9)
-$form.Controls.Add($txtLog)
-$lblBuild = L ("NightSend " + $BuildStamp) 20 734 680 18 $null $cDim
+$pgLog.Controls.Add($txtLog)
+
+# ----- page 4: Settings
+$pgSet = Page-Panel; $script:Host = $pgSet
+[void](L "Settings" 40 24 400 34 $fHead $cText)
+[void](L "If the phone cannot call this PC" 40 72 400 22 $fBold $cDim)
+$btnFind = B "Search for phone" 40 98 170
+[void](L "Searches the Wi-Fi for the phone. Slower; use it only if scanning fails." 220 104 380 40 $null $cDim)
+[void](L "Updates" 40 166 300 22 $fBold $cDim)
+$btnReleases = B "Open GitHub Releases" 40 192 200
+$btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/NightSend/releases" } catch {} })
+[void](L ("NightSend 1.0.0  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L "No pairing is saved. The key lives in memory only and is wiped when you press Disconnect or close the app." 40 272 550 44 $null $cDim)
+
+# ----- progress strip (under every page while sending or receiving)
+$script:Host = $form
+$strip = New-Object Windows.Forms.Panel
+$strip.BackColor = $cBg; $strip.Location = New-Object Drawing.Point(130, 470); $strip.Size = New-Object Drawing.Size(630, 70)
+$form.Controls.Add($strip); $script:Host = $strip
+$bar = New-Object Windows.Forms.ProgressBar
+$bar.Location = New-Object Drawing.Point(40, 6); $bar.Size = New-Object Drawing.Size(550, 16); $bar.Maximum = 1000
+$strip.Controls.Add($bar)
+$lblStatus = L "Ready." 40 28 550 20 $null $cText
+$lblFile = L "" 40 48 550 20 $null $cDim
+$script:Host = $form
+
+$script:Pages = @($pgConnect, $pgSend, $pgSync, $pgLog, $pgSet)
+function Show-Page([int]$i) {
+    for ($k = 0; $k -lt 5; $k++) {
+        $script:Pages[$k].Visible = ($k -eq $i)
+        $script:RailItems[$k].BackColor = $(if ($k -eq $i) { $cTint } else { $cRail })
+        $script:RailItems[$k].ForeColor = $(if ($k -eq $i) { [Drawing.Color]::White } else { $cDim })
+    }
+    $strip.Visible = ($i -eq 1 -or $i -eq 2 -or $script:Running)
+}
+$script:PairTimer = New-Object Windows.Forms.Timer
+$script:PairTimer.Interval = 300
+$script:PairTimer.Add_Tick({
+    if ($script:Listener -and -not $script:Running -and $script:Listener.Pending()) {
+        $ip = $null
+        try { $cl = $script:Listener.AcceptTcpClient(); $ip = ([Net.IPEndPoint]$cl.Client.RemoteEndPoint).Address.ToString(); $cl.Close() } catch {}
+        if (-not $ip) { return }
+        $txtIp.Text = $ip
+        Set-Chip "Connecting..." "wait"
+        Set-Busy $true; $btnStop.Enabled = $false
+        $ok = Connect-Phone
+        Close-Conn; Set-Busy $false
+        if ($ok) { Stop-PairListener; $old = $pbQr.Image; $pbQr.Image = $null; if ($old) { $old.Dispose() } } else { New-PairQr }
+    }
+})
 
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 20
 $timer.Add_Tick({ On-Tick })
 
 $btnFind.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false })
-$btnPair.Add_Click({
-    Show-PairQr
-    if ($script:HiIp) {   # the phone called: connect straight to it
-        $txtIp.Text = $script:HiIp; $script:HiIp = $null
-        Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false
-    }
+$btnPair.Add_Click({ $txtIp.Text = ""; New-PairQr })
+$btnDisconnect.Add_Click({
+    Close-Conn; Forget-PairKey; $script:PhoneIp = $null; $txtIp.Text = ""
+    Log "Disconnected. The session key is wiped."
+    New-PairQr
 })
 $btnArchiveBrowse.Add_Click({
     $d = New-Object Windows.Forms.FolderBrowserDialog
@@ -1486,12 +1528,27 @@ $form.Add_FormClosing({
         if ($a -ne "Yes") { $script:Quit = $false; $_.Cancel = $true; return }
         Abort-Send "Closed."
     }
-    $tray.Visible = $false; $tray.Dispose()
+    $script:PairTimer.Stop(); Stop-PairListener; $tray.Visible = $false; $tray.Dispose()
 })
-$form.Add_Shown({ Log "NightSend ready. Press Pair with QR and scan the picture with the NightSend phone app. It connects by itself."
-    if ($script:PairKey) { Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false }
+$form.Add_Shown({
+    Show-Page 0
+    New-PairQr
+    $script:PairTimer.Start()
+    Log "NightSend ready. Scan the QR code with the NightSend phone app. It connects by itself."
 })
 
 # Application.Run (not ShowDialog): hiding the window to the tray must never end the program.
+# Build check only: draws each page to a picture and exits (NS_SHOT = output folder).
+if ($env:NS_SHOT) {
+    $form.Show(); [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 500; [System.Windows.Forms.Application]::DoEvents()
+    for ($i = 0; $i -lt 5; $i++) {
+        Show-Page $i; [System.Windows.Forms.Application]::DoEvents()
+        $w = $form.ClientSize.Width; $h = $form.ClientSize.Height
+        $shot = New-Object Drawing.Bitmap($w, $h)
+        $form.DrawToBitmap($shot, (New-Object Drawing.Rectangle(0, 0, $w, $h)))
+        $shot.Save((Join-Path $env:NS_SHOT ("page$i.png"))); $shot.Dispose()
+    }
+    $script:PairTimer.Stop(); Stop-PairListener; $tray.Visible = $false; $tray.Dispose(); $form.Dispose(); exit 0
+}
 try { [System.Windows.Forms.Application]::Run($form) } catch { Write-Crash ("Fatal: " + $_.Exception.ToString()) }
 try { $tray.Visible = $false; $tray.Dispose() } catch {}

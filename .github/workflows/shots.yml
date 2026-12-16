@@ -1,0 +1,38 @@
+name: PC window pictures (branches)
+
+on:
+  push:
+    branches-ignore: [ main ]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  shots:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: Script has no syntax errors
+        shell: powershell
+        run: |
+          $errs = $null; $tok = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\pc\NightSend.ps1", [ref]$tok, [ref]$errs)
+          if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Host ("line " + $_.Extent.StartLineNumber + ": " + $_.Message) }; throw "syntax errors" }
+          Write-Host "syntax OK"
+      - name: Draw every page of the PC window
+        shell: powershell
+        env:
+          NS_SHOT: ${{ runner.temp }}\shots
+        run: |
+          New-Item -ItemType Directory -Force $env:NS_SHOT | Out-Null
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File pc\NightSend.ps1
+          Get-ChildItem $env:NS_SHOT
+          if (-not (Test-Path "$env:NS_SHOT\page4.png")) { throw "pictures not made" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: pc-pages
+          path: ${{ runner.temp }}\shots\*.png
