@@ -1,4 +1,4 @@
-# NightSend PC (v1.0.0 - QR carries the PC address, no searching - encrypted + QR pairing + tray + keeps folders / auto-sort / pick the phone folder + no freezing + auto-reconnect)
+# NightSend PC (v1.1.0 - QR carries the PC address, no searching - encrypted + QR pairing + tray + keeps folders / auto-sort / pick the phone folder + no freezing + auto-reconnect)
 # Sends a whole folder from this PC to the NightSend phone app.
 # Both devices on the same Wi-Fi: the PC finds the phone by itself, you pair once by scanning a QR code with the phone. No internet, no cloud, no extra downloads.
 # Skips files already on the phone, re-sends unfinished ones, phone checks every file's size.
@@ -1355,7 +1355,7 @@ for ($i = 0; $i -lt 5; $i++) {
     $rail.Controls.Add($it); $script:RailItems += $it
 }
 $lblVersion = New-Object Windows.Forms.Label
-$lblVersion.Text = "v1.0.0 " + [char]0x00B7 + " " + $BuildStamp
+$lblVersion.Text = "v1.1.0 " + [char]0x00B7 + " " + $BuildStamp
 $lblVersion.ForeColor = $cDim; $lblVersion.Font = New-Object Drawing.Font("Segoe UI", 8)
 $lblVersion.Location = New-Object Drawing.Point(8, 508); $lblVersion.Size = New-Object Drawing.Size(120, 24)
 $rail.Controls.Add($lblVersion)
@@ -1426,7 +1426,7 @@ $btnFind = B "Search for phone" 40 98 170
 [void](L "Updates" 40 166 300 22 $fBold $cDim)
 $btnReleases = B "Open GitHub Releases" 40 192 200
 $btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/NightSend/releases" } catch {} })
-[void](L ("NightSend 1.0.0  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L ("NightSend 1.1.0  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
 [void](L "No pairing is saved. The key lives in memory only and is wiped when you press Disconnect or close the app." 40 272 550 44 $null $cDim)
 
 # ----- progress strip (under every page while sending or receiving)

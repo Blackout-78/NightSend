@@ -33,4 +33,4 @@ fi
 
 printf "What's new:\n%s\n" "$notes"
 repo="${GITHUB_REPOSITORY:-Blackout-78/NightSend}"
-printf "\nMockups (approved design; this release fixes the connect step, the full new layout follows):\n\nAndroid\n![NightSend Android mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/android.png)\n\nWindows\n![NightSend Windows mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/windows.png)\n" "$repo" "$repo"
+printf "\nMockups (approved design; this release builds the new layout):\n\nAndroid\n![NightSend Android mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/android.png)\n\nWindows\n![NightSend Windows mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/windows.png)\n" "$repo" "$repo"

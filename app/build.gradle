@@ -10,8 +10,8 @@ android {
         applicationId 'com.blackout.nightsend'
         minSdk 26
         targetSdk 34
-        versionCode 12
-        versionName '1.0.0'
+        versionCode 13
+        versionName '1.1.0'
         buildConfigField 'String', 'BUILD_NUMBER', '"' + (System.getenv('GITHUB_RUN_NUMBER') ?: 'dev') + '"'
         buildConfigField 'String', 'GIT_SHA', '"' + (System.getenv('GITHUB_SHA') ?: 'local').take(7) + '"'
     }
