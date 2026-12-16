@@ -1139,10 +1139,10 @@ function New-PairQr {
     } }
     $black.Dispose(); $g.Dispose()
     $old = $pbQr.Image; $pbQr.Image = $bmp; if ($old) { $old.Dispose() }
-    # typed fallback: the same code the QR holds, in groups of 4 (the phone's "Type the code instead")
-    $txtPc.Text = ($payload -replace "(.{4})(?=.)", '$1 ')
+    # typed fallback: the 32 letters and numbers (the phone's "Type the code instead"), then press Find phone
+    $txtPc.Text = ($script:PairSecret -replace "(.{4})(?=.)", '$1 ')
     Set-Chip "Waiting for phone..." "wait"
-    if ($script:Listener) { $lblPhone.Text = ("PC address " + ($ipb -join ".") + ". On the phone open NightSend and tap Scan. It connects by itself.") }
+    if ($script:Listener) { $lblPhone.Text = ("PC address " + ($ipb -join ".") + ". Scan with the phone and it connects by itself. Typed the 32-character code instead? Press Find phone.") }
     else { $lblPhone.Text = "No Wi-Fi found. Scan the QR, then press Find phone." }
     $lblPhone.ForeColor = $cDim
 }
