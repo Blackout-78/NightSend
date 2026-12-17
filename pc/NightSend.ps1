@@ -1421,7 +1421,7 @@ for ($i = 0; $i -lt 5; $i++) {
     $rail.Controls.Add($it); $script:RailItems += $it
 }
 $lblVersion = New-Object Windows.Forms.Label
-$lblVersion.Text = "v1.1.1 " + [char]0x00B7 + " " + $BuildStamp
+$lblVersion.Text = "v1.1.2 " + [char]0x00B7 + " " + $BuildStamp
 $lblVersion.ForeColor = $cDim; $lblVersion.Font = New-Object Drawing.Font("Segoe UI", 8)
 $lblVersion.Location = New-Object Drawing.Point(8, 508); $lblVersion.Size = New-Object Drawing.Size(120, 24)
 $rail.Controls.Add($lblVersion)
@@ -1493,7 +1493,7 @@ $btnFind = B "Search for phone" 40 98 170
 [void](L "Updates" 40 166 300 22 $fBold $cDim)
 $btnReleases = B "Open GitHub Releases" 40 192 200
 $btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/NightSend/releases" } catch {} })
-[void](L ("NightSend 1.1.1  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L ("NightSend 1.1.2  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
 [void](L "No pairing is saved. The key lives in memory only and is wiped when you press Disconnect or close the app." 40 272 550 44 $null $cDim)
 
 # ----- progress strip (under every page while sending or receiving)
