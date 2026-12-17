@@ -1772,7 +1772,7 @@ $form.Add_Shown({
 # Build check only: draws each page to a picture and exits (NS_SHOT = output folder).
 if ($env:NS_SHOT) {
     function Shoot($ctl, [string]$name) {
-        $w = $ctl.ClientSize.Width; $h = $ctl.ClientSize.Height
+        $w = $ctl.Width; $h = $ctl.Height   # whole window, title bar included
         $shot = New-Object Drawing.Bitmap($w, $h)
         $ctl.DrawToBitmap($shot, (New-Object Drawing.Rectangle(0, 0, $w, $h)))
         $shot.Save((Join-Path $env:NS_SHOT ($name + ".png"))); $shot.Dispose()
