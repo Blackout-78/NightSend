@@ -54,6 +54,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *   DEST path        -> OK|freeBytes: this session saves into path instead of the save folder
  *   MKDIR path       -> OK or ERR reason
  *   LIST             -> size|relativePath lines, then END
+ *   ASK count bytes pcName -> OK (the person tapped Accept) or NO (Decline, or no answer in 60 s); sent before PUT
  *   PUT size relPath -> (then exactly size bytes) -> OK or ERR reason
  *   OUTBOX           -> OK|path of the folder this phone chose to send to the PC, or ERR reason
  *   OTREE            -> size|relativePath lines of that folder, then END
@@ -70,6 +71,11 @@ public class TransferService extends Service {
     static final int MAX_LINE = 8192;      // longest command line accepted
     static final String CHANNEL = "nightsend";
     static final int NOTE_ID = 47800;
+    static final int ASK_NOTE_ID = 47802;
+    static final String ASK_CHANNEL = "nightsend_ask";
+    static final String ACT_ACCEPT = "com.blackout.nightsend.ACCEPT";
+    static final String ACT_DECLINE = "com.blackout.nightsend.DECLINE";
+    static final IncomingAsk ASK = new IncomingAsk();   // "the PC wants to send you N files": answered on the screen or in the notification
 
     // State shared with the screen (MainActivity only reads it).
     static volatile String pairSecret;     // 128-bit secret from the PC's QR code; held in memory only, works once
@@ -315,10 +321,19 @@ public class TransferService extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "NightSend", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
+        NotificationChannel ask = new NotificationChannel(ASK_CHANNEL, "Incoming transfer", NotificationManager.IMPORTANCE_HIGH);
+        ask.setShowBadge(false);
+        nm.createNotificationChannel(ask);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        String act = intent == null ? null : intent.getAction();
+        if (ACT_ACCEPT.equals(act) || ACT_DECLINE.equals(act)) {   // buttons on the "incoming transfer" notification
+            ASK.answer(ACT_ACCEPT.equals(act));
+            clearAsk();
+            return START_STICKY;
+        }
         Notification n = buildNote("Waiting for PC...");
         try {
             if (Build.VERSION.SDK_INT >= 34) {
@@ -368,6 +383,33 @@ public class TransferService extends Service {
                 .setOngoing(true)
                 .setVisibility(Notification.VISIBILITY_SECRET)   // file names stay off the lock screen
                 .build();
+    }
+
+    /** Shows the question as a notification with Accept and Decline (the app screen shows it as a sheet too). */
+    void announceAsk(String question) {
+        try {
+            Intent open = new Intent(this, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int fl = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+            Notification.Action yes = new Notification.Action.Builder(null, "Accept",
+                    PendingIntent.getService(this, 1, new Intent(this, TransferService.class).setAction(ACT_ACCEPT), fl)).build();
+            Notification.Action no = new Notification.Action.Builder(null, "Decline",
+                    PendingIntent.getService(this, 2, new Intent(this, TransferService.class).setAction(ACT_DECLINE), fl)).build();
+            Notification n = new Notification.Builder(this, ASK_CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle("Incoming transfer")
+                    .setContentText(question)
+                    .setContentIntent(PendingIntent.getActivity(this, 3, open, fl))
+                    .addAction(no).addAction(yes)
+                    .setTimeoutAfter(IncomingAsk.TIMEOUT_MS)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
+                    .build();
+            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(ASK_NOTE_ID, n);
+        } catch (Exception ignored) { }
+    }
+
+    void clearAsk() {
+        try { ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(ASK_NOTE_ID); } catch (Exception ignored) { }
     }
 
     /** Keeps the notification text in step with what the transfer is doing. */
@@ -586,6 +628,19 @@ public class TransferService extends Service {
                     sb.append("END\n");
                     out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
                     out.flush();
+                } else if (line.startsWith("ASK ")) {
+                    String[] p = line.split(" ", 4);
+                    long n, b;
+                    try { n = Long.parseLong(p[1]); b = Long.parseLong(p[2]); } catch (Exception e) { send(out, "ERR bad command"); continue; }
+                    if (n < 0 || b < 0) { send(out, "ERR bad command"); continue; }
+                    String q = IncomingAsk.describe(p.length > 3 ? p[3] : "", n, fmt(b));
+                    status = "Waiting for you: Accept or Decline?\n" + q;
+                    announceAsk(q);
+                    boolean ok = ASK.ask(q, IncomingAsk.TIMEOUT_MS);
+                    clearAsk();
+                    status = "PC connected";
+                    logLine((ok ? "Accepted: " : "Declined: ") + q);
+                    send(out, ok ? "OK" : "NO");
                 } else if (line.startsWith("PUT ")) {
                     String[] p = line.split(" ", 3);
                     if (p.length < 3) { send(out, "ERR bad command"); continue; }

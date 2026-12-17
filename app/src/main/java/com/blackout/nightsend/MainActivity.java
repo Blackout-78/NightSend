@@ -3,6 +3,7 @@ package com.blackout.nightsend;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +13,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,6 +26,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -330,9 +333,19 @@ public class MainActivity extends Activity {
         try { startForegroundService(new Intent(this, TransferService.class)); } catch (Exception ignored) { }
     }
 
+    boolean visible = false;
+    Dialog askDialog;
+
+    @Override
+    protected void onPause() {
+        visible = false;
+        super.onPause();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
         startReceiver();
         updateDest();
     }
@@ -372,6 +385,7 @@ public class MainActivity extends Activity {
             sendProgressView.setText(progressView.getText());
             syncView.setText("Saving into: " + TransferService.destFolder(MainActivity.this).getPath());
             if (tab == 3) refreshLog();
+            checkAsk();
             addrView.setText(addresses());
             long left = (TransferService.pairExpires - System.currentTimeMillis()) / 1000;
             if (TransferService.pairSecret != null && left > 0) {
@@ -384,6 +398,63 @@ public class MainActivity extends Activity {
             ui.postDelayed(this, 700);
         }
     };
+
+    /** "The PC wants to send you N files": a bottom sheet with Decline and Accept (the notification has the same two buttons). */
+    void checkAsk() {
+        String q = TransferService.ASK.pending();
+        if (q == null && askDialog != null) { try { askDialog.dismiss(); } catch (Exception ignored) { } askDialog = null; }
+        if (q != null && askDialog == null && visible && !isFinishing()) showAsk(q);
+    }
+
+    void showAsk(String question) {
+        try {
+            LinearLayout sheet = new LinearLayout(this);
+            sheet.setOrientation(LinearLayout.VERTICAL);
+            sheet.setPadding(dp(18), dp(14), dp(18), dp(18));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(PANEL);
+            bg.setCornerRadii(new float[]{dp(16), dp(16), dp(16), dp(16), 0, 0, 0, 0});
+            sheet.setBackground(bg);
+            TextView title = new TextView(this);
+            title.setText("Incoming transfer");
+            title.setTextColor(TEXT); title.setTextSize(18); title.setTypeface(Typeface.DEFAULT_BOLD);
+            sheet.addView(title);
+            TextView body = new TextView(this);
+            body.setText(question);
+            body.setTextColor(DIM); body.setTextSize(15);
+            body.setPadding(0, dp(6), 0, dp(16));
+            sheet.addView(body);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            Button no = new Button(this);
+            no.setText("Decline"); no.setAllCaps(false); no.setTextColor(TEXT);
+            GradientDrawable noBg = new GradientDrawable();
+            noBg.setCornerRadius(dp(8)); noBg.setStroke(dp(1), DIM); noBg.setColor(Color.TRANSPARENT);
+            no.setBackground(noBg);
+            Button yes = new Button(this);
+            yes.setText("Accept"); yes.setAllCaps(false); yes.setTextColor(Color.WHITE);
+            GradientDrawable yesBg = new GradientDrawable();
+            yesBg.setCornerRadius(dp(8)); yesBg.setColor(ACCENT);
+            yes.setBackground(yesBg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            row.addView(no, lp); row.addView(yes, lp);
+            sheet.addView(row);
+            Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+            d.setContentView(sheet);
+            d.setCancelable(false);
+            Window w = d.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                w.setGravity(Gravity.BOTTOM);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            no.setOnClickListener(v -> { TransferService.ASK.answer(false); d.dismiss(); askDialog = null; });
+            yes.setOnClickListener(v -> { TransferService.ASK.answer(true); d.dismiss(); askDialog = null; });
+            d.show();
+            askDialog = d;
+        } catch (Exception ignored) { askDialog = null; }
+    }
 
     void showTab(int i) {
         tab = i;

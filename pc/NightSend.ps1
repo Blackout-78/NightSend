@@ -684,6 +684,7 @@ function Connect-Phone {
         $script:PhoneIp = $ip
         $script:PhonePath = $h.Path
         $script:PhoneRoot = $h.Root
+        $script:PhoneModel = $h.Model
         $txtIp.Text = $ip
         $lblPhone.Text = "Connected: {0}  -  {1} free  -  saving to {2}" -f $h.Model, (Fmt $h.Free), $h.Path
         $lblPhone.ForeColor = $cGood
@@ -787,6 +788,21 @@ function Start-Send {
             ("Not enough space on the phone.`r`nNeeded: {0}`r`nFree: {1}`r`n`r`nSend as much as fits anyway?" -f (Fmt $script:TotalBytes), (Fmt $script:PhoneFree)),
             "NightSend", "YesNo", "Warning")
         if ($ans -ne "Yes") { $lblStatus.Text = "Cancelled - not enough space."; Close-Conn; Set-Busy $false; return }
+    }
+
+    # The phone shows "Home PC wants to send you N files" with Accept and Decline. An older phone does not know ASK and just receives.
+    $ans = $null
+    try {
+        Send-Line ("ASK {0} {1} {2}" -f $script:Queue.Count, $script:TotalBytes, (Clean-Name $env:COMPUTERNAME))
+        $lblStatus.Text = "Waiting for you to tap Accept on the phone..."
+        $until = (Get-Date).AddSeconds(70)
+        while (-not $script:Ns.DataAvailable -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50; [Windows.Forms.Application]::DoEvents() }
+        if ($script:Ns.DataAvailable) { $ans = $script:Rd.ReadLine() }
+    } catch { Log ("The phone did not answer the question: " + $_.Exception.Message); Close-Conn; Set-Busy $false; $lblStatus.Text = "The phone did not answer."; return }
+    if ($ans -eq "NO" -or $ans -eq $null) {
+        $lblStatus.Text = "The phone declined. Nothing was sent."
+        Log "The phone did not accept the transfer. Nothing was sent."
+        Close-Conn; Set-Busy $false; return
     }
 
     $script:Index = 0; $script:DoneBytes = 0; $script:CurBytes = 0
@@ -1175,6 +1191,47 @@ function Safe-RecvPath([string]$dest, [string]$rel) {
     return $full
 }
 
+# The box for what the phone wants to send: file list, total, then Block / Decline / Accept. Closing it counts as Decline.
+function Confirm-Incoming([string]$who, $files, [int64]$total) {
+    $script:InAns = "decline"
+    $dlg = New-Object Windows.Forms.Form
+    $dlg.Text = "Incoming transfer"; $dlg.ClientSize = New-Object Drawing.Size(380, 290)
+    $dlg.FormBorderStyle = "FixedDialog"; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.StartPosition = "CenterScreen"; $dlg.BackColor = $cBg; $dlg.ForeColor = $cText; $dlg.Font = $fUi; $dlg.TopMost = $true
+    $head = New-Object Windows.Forms.Label
+    $head.Text = ("{0} wants to send you {1} file(s):" -f $who, $files.Count)
+    $head.Location = New-Object Drawing.Point(16, 14); $head.Size = New-Object Drawing.Size(348, 40)
+    $dlg.Controls.Add($head)
+    $list = New-Object Windows.Forms.TextBox
+    $list.Multiline = $true; $list.ReadOnly = $true; $list.BorderStyle = "FixedSingle"; $list.BackColor = $cRail; $list.ForeColor = $cText
+    $list.Location = New-Object Drawing.Point(16, 58); $list.Size = New-Object Drawing.Size(348, 130)
+    $lines = New-Object System.Collections.ArrayList
+    $shown = 0
+    foreach ($f in $files) {
+        if ($shown -ge 5) { break }
+        [void]$lines.Add(("{0}   ({1})" -f $f.Rel, (Fmt $f.Size))); $shown++
+    }
+    if ($files.Count -gt $shown) { [void]$lines.Add(("...and {0} more" -f ($files.Count - $shown))) }
+    $list.Text = ($lines -join "`r`n")
+    $dlg.Controls.Add($list)
+    $tot = New-Object Windows.Forms.Label
+    $tot.Text = "Total: " + (Fmt $total); $tot.ForeColor = $cDim
+    $tot.Location = New-Object Drawing.Point(16, 196); $tot.Size = New-Object Drawing.Size(348, 22)
+    $dlg.Controls.Add($tot)
+    $bBlock = New-Object Windows.Forms.Button; $bBlock.Text = "Block"; $bBlock.Location = New-Object Drawing.Point(16, 238); $bBlock.Size = New-Object Drawing.Size(80, 34)
+    $bNo = New-Object Windows.Forms.Button; $bNo.Text = "Decline"; $bNo.Location = New-Object Drawing.Point(104, 238); $bNo.Size = New-Object Drawing.Size(90, 34)
+    $bYes = New-Object Windows.Forms.Button; $bYes.Text = "Accept"; $bYes.Location = New-Object Drawing.Point(262, 238); $bYes.Size = New-Object Drawing.Size(102, 34)
+    foreach ($b in @($bBlock, $bNo, $bYes)) { $b.FlatStyle = "Flat"; $b.BackColor = $cPanel; $b.ForeColor = $cText; $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(85,85,95); $dlg.Controls.Add($b) }
+    $bYes.BackColor = $cAccent; $bYes.Font = $fBold
+    $bBlock.Add_Click({ $script:InAns = "block"; $dlg.DialogResult = "OK" })
+    $bNo.Add_Click({ $script:InAns = "decline"; $dlg.DialogResult = "OK" })
+    $bYes.Add_Click({ $script:InAns = "accept"; $dlg.DialogResult = "OK" })
+    $dlg.CancelButton = $bNo
+    [void]$dlg.ShowDialog()
+    $dlg.Dispose()
+    return $script:InAns
+}
+
 # Pulls every file from the folder the phone chose to send ("SEND TO PC" on the phone) into the PC folder.
 # Files already here with the same size are skipped, so pressing RECEIVE again continues where it stopped.
 function Start-Receive {
@@ -1223,6 +1280,14 @@ function Start-Receive {
             Log $lblStatus.Text
             return
         }
+        $who = $script:PhoneModel; if (-not $who) { $who = "The phone" }
+        $answer = Confirm-Incoming $who $todo $total
+        if ($answer -eq "block") {
+            Forget-PairKey; $script:PhoneIp = $null
+            $lblStatus.Text = "Blocked. Scan a new QR code to allow this phone again."; Log $lblStatus.Text
+            return
+        }
+        if ($answer -ne "accept") { $lblStatus.Text = "Declined. Nothing was saved."; Log $lblStatus.Text; return }
         $free = -1
         try { $free = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($dest)))).AvailableFreeSpace } catch {}
         if ($free -ge 0 -and $free -lt $total) { throw ("Not enough space on this PC: need {0}, {1} free." -f (Fmt $total), (Fmt $free)) }
