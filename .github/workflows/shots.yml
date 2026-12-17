@@ -23,7 +23,7 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\pc\NightSend.ps1", [ref]$tok, [ref]$errs)
           if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Host ("line " + $_.Extent.StartLineNumber + ": " + $_.Message) }; throw "syntax errors" }
           Write-Host "syntax OK"
-      - name: Draw every page of the PC window
+      - name: Draw the main window and every page window
         shell: powershell
         env:
           NS_SHOT: ${{ runner.temp }}\shots
@@ -31,7 +31,7 @@ jobs:
           New-Item -ItemType Directory -Force $env:NS_SHOT | Out-Null
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File pc\NightSend.ps1
           Get-ChildItem $env:NS_SHOT
-          if (-not (Test-Path "$env:NS_SHOT\page4.png")) { throw "pictures not made" }
+          if (-not (Test-Path "$env:NS_SHOT\settings.png")) { throw "pictures not made" }
       - name: Put the pictures on the ci-shots branch (to look at them)
         shell: bash
         env:

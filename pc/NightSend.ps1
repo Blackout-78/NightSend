@@ -509,6 +509,15 @@ $Port = 47800
 $CodeDir = Join-Path $env:APPDATA "NightSend"
 $KeyFile = Join-Path $CodeDir "pairing-key.dat"
 try { [void](New-Item -ItemType Directory -Force -Path $CodeDir) } catch {}
+# One window only. A second start (the right-click "Send via NightSend") hands its files to the open window and leaves.
+$script:ArgPaths = @($args | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+$script:OneWin = New-Object Threading.Mutex($false, "Local\NightSendOneWindow")
+$gotIt = $true
+if (-not $env:NS_SHOT) { try { $gotIt = $script:OneWin.WaitOne(0) } catch { $gotIt = $true } }
+if (-not $gotIt) {
+    if ($script:ArgPaths.Count) { try { [IO.File]::AppendAllLines((Join-Path $CodeDir "send-queue.txt"), [string[]]$script:ArgPaths) } catch {} }
+    exit
+}
 $script:PairKey = $null   # the session key lives in memory only; an old saved key file is removed
 try { Remove-Item -LiteralPath $KeyFile -Force -ErrorAction SilentlyContinue } catch {}
 function Save-PairKey($key) { $script:PairKey = $key }
@@ -663,7 +672,7 @@ function Set-Busy([bool]$busy) {
     $btnBrowse.Enabled = -not $busy; $btnStop.Enabled = $busy; $btnPick.Enabled = -not $busy
     $chkRoot.Enabled = -not $busy; $chkSort.Enabled = -not $busy
     $btnRecv.Enabled = -not $busy; $btnRecvBrowse.Enabled = -not $busy
-    if ($strip) { $strip.Visible = ($busy -or $pgSend.Visible -or $pgSync.Visible) }
+    if ($btnStopMain) { $btnStopMain.Enabled = $busy; $btnSendFiles.Enabled = -not $busy }
 }
 
 # ---------- connect ----------
@@ -685,6 +694,7 @@ function Connect-Phone {
         $script:PhonePath = $h.Path
         $script:PhoneRoot = $h.Root
         $script:PhoneModel = $h.Model
+        Update-PhoneCard
         $txtIp.Text = $ip
         $lblPhone.Text = "Connected: {0}  -  {1} free  -  saving to {2}" -f $h.Model, (Fmt $h.Free), $h.Path
         $lblPhone.ForeColor = $cGood
@@ -725,11 +735,12 @@ function Sort-Name([string]$name) {
 
 # ---------- send ----------
 function Start-Send {
+    $files = $script:SendFiles; $script:SendFiles = $null
     $src = $txtSrc.Text.Trim().TrimEnd("\")
-    if (-not (Test-Path -LiteralPath $src -PathType Container)) { Log "Source folder not found."; return }
-    $script:SendSrc = $src
+    if (-not $files -and -not (Test-Path -LiteralPath $src -PathType Container)) { Log "Source folder not found."; return }
+    $script:SendSrc = $(if ($files) { $null } else { $src })
     Set-Busy $true
-    if (-not (Connect-Phone)) { Set-Busy $false; return }
+    if (-not (Connect-Phone)) { $lblStatus.Text = "Not connected. " + $lblPhone.Text; Set-Busy $false; return }
 
     # Send into the folder picked on the phone (instead of the phone's save folder).
     if ($script:DestPath) {
@@ -747,13 +758,14 @@ function Start-Send {
     $lblStatus.Text = "Reading files on the PC..."; [Windows.Forms.Application]::DoEvents()
     # Keep the chosen folder's own name (e.g. the show folder) unless the phone already saves into a folder of that name.
     $rootName = ""
-    if ($chkRoot.Checked) {
+    if ($chkRoot.Checked -and -not $files) {
         $leaf = Clean-Name (Split-Path $src -Leaf)
         $target = $script:PhonePath; if ($script:DestPath) { $target = $script:DestPath }
         $phoneLeaf = ($target -split "[/\\]")[-1]
         if ($leaf -and -not $leaf.EndsWith(":") -and $leaf -ne $phoneLeaf) { $rootName = $leaf }
     }
-    $local = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue)
+    if ($files) { $local = @($files | ForEach-Object { Get-Item -LiteralPath $_ -Force }) }
+    else { $local = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -ErrorAction SilentlyContinue) }
 
     $lblStatus.Text = "Reading what is already on the phone..."; [Windows.Forms.Application]::DoEvents()
     $have = @{}
@@ -770,7 +782,7 @@ function Start-Send {
     $script:Queue.Clear(); $script:Failed.Clear()
     $script:TotalBytes = 0; $skipped = 0
     foreach ($f in $local) {
-        $rel = $f.FullName.Substring($src.Length).TrimStart("\").Replace("\", "/")
+        if ($files) { $rel = $f.Name } else { $rel = $f.FullName.Substring($src.Length).TrimStart("\").Replace("\", "/") }
         if ($chkSort.Checked -and $rel -notlike "*/*") { $rel = Sort-Name $rel }
         if ($rootName) { $rel = $rootName + "/" + $rel }
         if ($have.ContainsKey($rel) -and $have[$rel] -eq $f.Length) { $skipped++; continue }
@@ -1367,7 +1379,7 @@ function Start-Receive {
 $BuildStamp = "build dev"   # the build replaces this line with the real build number and commit
 $form = New-Object Windows.Forms.Form
 $form.Text = "NightSend"
-$form.ClientSize = New-Object Drawing.Size(760, 540)
+$form.ClientSize = New-Object Drawing.Size(340, 470)
 $form.BackColor = $cBg; $form.ForeColor = $cText; $form.Font = $fUi
 $form.FormBorderStyle = "FixedSingle"; $form.MaximizeBox = $false
 $form.StartPosition = "CenterScreen"
@@ -1398,33 +1410,96 @@ function C($text, $x, $y, $w, $checked) {
     $c.Location = New-Object Drawing.Point($x, $y); $c.Size = New-Object Drawing.Size($w, 26); $c.ForeColor = $cText
     $script:Into.Controls.Add($c); $c
 }
+# The other pages (pair, send folder, receive, log, settings) open as small windows that are hidden, never destroyed.
 function Page-Panel() {
     $p = New-Object Windows.Forms.Panel
-    $p.BackColor = $cBg; $p.Location = New-Object Drawing.Point(130, 0); $p.Size = New-Object Drawing.Size(630, 470); $p.Visible = $false
-    $form.Controls.Add($p); $p
+    $p.BackColor = $cBg; $p.Location = New-Object Drawing.Point(0, 0); $p.Size = New-Object Drawing.Size(630, 470)
+    $p
 }
 $fHead = New-Object Drawing.Font("Segoe UI Semibold", 16)
 
-# ----- side rail (names: Connect, Send, Sync, Log, Settings) with the version stamp bottom-left
-$rail = New-Object Windows.Forms.Panel
-$rail.BackColor = $cRail; $rail.Location = New-Object Drawing.Point(0, 0); $rail.Size = New-Object Drawing.Size(130, 540)
-$form.Controls.Add($rail)
-$script:RailItems = @(); $script:RailBars = @()
-$railNames = "Connect", "Send", "Sync", "Log", "Settings"
-for ($i = 0; $i -lt 5; $i++) {
-    $it = New-Object Windows.Forms.Label
-    $it.Text = $railNames[$i]; $it.Tag = $i; $it.Font = $fUi
-    $it.Location = New-Object Drawing.Point(0, (12 + $i * 40)); $it.Size = New-Object Drawing.Size(130, 36)
-    $it.TextAlign = "MiddleLeft"; $it.Padding = New-Object Windows.Forms.Padding(16, 0, 0, 0); $it.Cursor = "Hand"
-    $it.ForeColor = $cDim; $it.BackColor = $cRail
-    $it.Add_Click({ Show-Page ([int]$this.Tag) })
-    $rail.Controls.Add($it); $script:RailItems += $it
+# A thin crimson progress bar (the standard one cannot be recoloured).
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+public class NsBar : Control {
+    int v; int m = 1000;
+    public int Value { get { return v; } set { v = Math.Max(0, Math.Min(m, value)); Invalidate(); } }
+    public int Maximum { get { return m; } set { m = Math.Max(1, value); Invalidate(); } }
+    public NsBar() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true); }
+    protected override void OnPaint(PaintEventArgs e) {
+        e.Graphics.Clear(Color.FromArgb(58, 58, 68));
+        int w = (int)((long)Width * v / m);
+        if (w > 0) using (SolidBrush b = new SolidBrush(Color.FromArgb(192, 40, 60))) e.Graphics.FillRectangle(b, 0, 0, w, Height);
+    }
 }
-$lblVersion = New-Object Windows.Forms.Label
-$lblVersion.Text = "v1.1.2 " + [char]0x00B7 + " " + $BuildStamp
-$lblVersion.ForeColor = $cDim; $lblVersion.Font = New-Object Drawing.Font("Segoe UI", 8)
-$lblVersion.Location = New-Object Drawing.Point(8, 508); $lblVersion.Size = New-Object Drawing.Size(120, 24)
-$rail.Controls.Add($lblVersion)
+'@
+
+# ----- main window. Part names: status line, toggle switch, transfer card, progress bar, phone card, send arrow,
+# Pair new phone button, Send files button, filter pills, version stamp (bottom-left).
+$script:Into = $form
+$script:RecvOn = $true; $script:Fav = $false; $script:Filter = "All"
+$script:PendFiles = $null; $script:SendFiles = $null
+$lblReady = L ([string][char]0x25CF + " Ready") 16 10 220 22 $fBold $cGood
+$lblIp = L "" 34 32 220 18 $null $cDim
+$tgl = New-Object Windows.Forms.Panel
+$tgl.Location = New-Object Drawing.Point(284, 14); $tgl.Size = New-Object Drawing.Size(44, 22); $tgl.Cursor = "Hand"; $tgl.BackColor = $cBg
+$tgl.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics; $g.SmoothingMode = "AntiAlias"
+    $on = $script:RecvOn
+    $col = [Drawing.Color]::FromArgb(70, 70, 80); if ($on) { $col = [Drawing.Color]::FromArgb(192, 40, 60) }
+    $br = New-Object Drawing.SolidBrush($col)
+    $gp = New-Object Drawing.Drawing2D.GraphicsPath
+    $gp.AddArc(0, 0, 21, 21, 90, 180); $gp.AddArc(22, 0, 21, 21, 270, 180); $gp.CloseFigure()
+    $g.FillPath($br, $gp)
+    $kx = 3; if ($on) { $kx = 25 }
+    $g.FillEllipse([Drawing.Brushes]::White, $kx, 3, 15, 15)
+    $br.Dispose(); $gp.Dispose()
+})
+$form.Controls.Add($tgl)
+
+[void](L "Sending" 16 62 200 18 $null $cDim)
+$strip = New-Object Windows.Forms.Panel
+$strip.BackColor = $cPanel; $strip.Location = New-Object Drawing.Point(12, 84); $strip.Size = New-Object Drawing.Size(316, 80)
+$form.Controls.Add($strip); $script:Into = $strip
+$lblFile = L "" 10 6 250 20 $null $cText
+$lblPct = L "" 262 6 44 20 $null $cDim; $lblPct.TextAlign = "MiddleRight"
+$bar = New-Object NsBar
+$bar.Location = New-Object Drawing.Point(10, 30); $bar.Size = New-Object Drawing.Size(296, 6)
+$strip.Controls.Add($bar)
+$lblStatus = L "Ready." 10 42 236 36 (New-Object Drawing.Font("Segoe UI", 8.5)) $cDim
+$btnStopMain = New-Object Windows.Forms.Button
+$btnStopMain.Text = "Stop"; $btnStopMain.Location = New-Object Drawing.Point(252, 46); $btnStopMain.Size = New-Object Drawing.Size(54, 26)
+$btnStopMain.FlatStyle = "Flat"; $btnStopMain.BackColor = $cPanel; $btnStopMain.ForeColor = $cText; $btnStopMain.Enabled = $false
+$btnStopMain.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(85,85,95)
+$strip.Controls.Add($btnStopMain)
+
+$script:Into = $form
+[void](L "Paired phone" 16 172 200 18 $null $cDim)
+$card = New-Object Windows.Forms.Panel
+$card.BackColor = $cPanel; $card.Location = New-Object Drawing.Point(12, 194); $card.Size = New-Object Drawing.Size(316, 64)
+$form.Controls.Add($card); $script:Into = $card
+$ico = L "" 10 14 36 36 $null $null; $ico.BackColor = $cTint
+$ico.Add_Paint({ param($s, $e) $pn = New-Object Drawing.Pen($cAccent, 2); $e.Graphics.DrawRectangle($pn, 11, 7, 13, 21); $pn.Dispose() })
+$lblPhoneName = L "No phone paired" 56 10 190 22 $fBold $cText
+$lblPhoneSub = L "Press Pair new phone" 56 34 190 20 $null $cDim
+$fSym = New-Object Drawing.Font("Segoe UI Symbol", 13)
+$lblHeart = L ([string][char]0x2661) 250 16 26 30 $fSym $cDim; $lblHeart.Cursor = "Hand"
+$lblSendArrow = L ([string][char]0x27A4) 280 16 30 30 $fSym $cAccent; $lblSendArrow.Cursor = "Hand"
+
+$script:Into = $form
+$btnPairNew = B "Pair new phone" 12 270 316; $btnPairNew.Height = 34
+$btnSendFiles = B "Send files" 12 322 316; $btnSendFiles.Height = 40; $btnSendFiles.BackColor = $cAccent; $btnSendFiles.Font = $fBold
+$pillFav = B "Fav" 276 372 52; $pillFav.Height = 26
+$pillAll = B "All" 218 372 52; $pillAll.Height = 26
+$lblVersion = L ("v1.2.0 " + [char]0x00B7 + " " + $BuildStamp) 14 408 220 18 (New-Object Drawing.Font("Segoe UI", 8)) $cDim
+$lnkSendFolder = L "Send folder" 12 436 76 22 $null $cAccent
+$lnkReceive = L "Receive" 94 436 58 22 $null $cAccent
+$lnkLog = L "Log" 158 436 34 22 $null $cAccent
+$lnkSet = L "Settings" 198 436 60 22 $null $cAccent
+foreach ($lk in @($lnkSendFolder, $lnkReceive, $lnkLog, $lnkSet)) { $lk.Cursor = "Hand" }
 
 # ----- page 0: Connect
 $pgConnect = Page-Panel; $script:Into = $pgConnect
@@ -1493,33 +1568,98 @@ $btnFind = B "Search for phone" 40 98 170
 [void](L "Updates" 40 166 300 22 $fBold $cDim)
 $btnReleases = B "Open GitHub Releases" 40 192 200
 $btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/NightSend/releases" } catch {} })
-[void](L ("NightSend 1.1.2  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L ("NightSend 1.2.0  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L "Windows right-click menu" 40 330 400 22 $fBold $cDim)
+$btnRcOn = B "Add Send via NightSend" 40 356 200; $btnRcOn.Add_Click({ Set-RightClick $true })
+$btnRcOff = B "Remove it" 250 356 120; $btnRcOff.Add_Click({ Set-RightClick $false })
 [void](L "No pairing is saved. The key lives in memory only and is wiped when you press Disconnect or close the app." 40 272 550 44 $null $cDim)
 
-# ----- progress strip (under every page while sending or receiving)
-$script:Into = $form
-$strip = New-Object Windows.Forms.Panel
-$strip.BackColor = $cBg; $strip.Location = New-Object Drawing.Point(130, 470); $strip.Size = New-Object Drawing.Size(630, 70)
-$form.Controls.Add($strip); $script:Into = $strip
-$bar = New-Object Windows.Forms.ProgressBar
-$bar.Location = New-Object Drawing.Point(40, 6); $bar.Size = New-Object Drawing.Size(550, 16); $bar.Maximum = 1000
-$strip.Controls.Add($bar)
-$lblStatus = L "Ready." 40 28 550 20 $null $cText
-$lblFile = L "" 40 48 550 20 $null $cDim
-$script:Into = $form
-
 $script:Pages = @($pgConnect, $pgSend, $pgSync, $pgLog, $pgSet)
-function Show-Page([int]$i) {
-    for ($k = 0; $k -lt 5; $k++) {
-        $script:Pages[$k].Visible = ($k -eq $i)
-        $script:RailItems[$k].BackColor = $(if ($k -eq $i) { $cTint } else { $cRail })
-        $script:RailItems[$k].ForeColor = $(if ($k -eq $i) { [Drawing.Color]::White } else { $cDim })
+$script:SubForms = @{}; $script:SubKill = $false
+function Show-Sub([int]$i) {
+    $f = $script:SubForms[$i]
+    if (-not $f) {
+        $names = "Pair new phone", "Send folder", "Receive from phone", "Log", "Settings"
+        $f = New-Object Windows.Forms.Form
+        $f.Text = "NightSend  -  " + $names[$i]; $f.ClientSize = New-Object Drawing.Size(630, 470)
+        $f.BackColor = $cBg; $f.ForeColor = $cText; $f.Font = $fUi
+        $f.FormBorderStyle = "FixedSingle"; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ShowInTaskbar = $false
+        $f.StartPosition = "CenterParent"
+        $f.Controls.Add($script:Pages[$i])
+        $f.Add_FormClosing({ if (-not $script:SubKill) { $_.Cancel = $true; $this.Hide() } })
+        $script:SubForms[$i] = $f
     }
-    $strip.Visible = ($i -eq 1 -or $i -eq 2 -or $script:Running)
+    if (-not $f.Visible) { $f.Show($form) }
+    [void]$f.Activate()
+}
+function Hide-Sub([int]$i) { if ($script:SubForms[$i]) { $script:SubForms[$i].Hide() } }
+
+function Update-PhoneCard {
+    if ($script:PhoneModel -and $script:PhoneIp) {
+        $lblPhoneName.Text = $script:PhoneModel
+        $lblPhoneSub.Text = ("{0} {1} linked {2}" -f $script:PhoneIp, [char]0x00B7, (Get-Date -Format "HH:mm"))
+    } else { $lblPhoneName.Text = "No phone paired"; $lblPhoneSub.Text = "Press Pair new phone" }
+}
+function Apply-Filter {
+    $pillAll.BackColor = $(if ($script:Filter -eq "All") { $cTint } else { $cPanel })
+    $pillFav.BackColor = $(if ($script:Filter -eq "Fav") { $cTint } else { $cPanel })
+    $card.Visible = ($script:Filter -eq "All") -or $script:Fav
+    $lblHeart.Text = $(if ($script:Fav) { [string][char]0x2665 } else { [string][char]0x2661 })
+    $lblHeart.ForeColor = $(if ($script:Fav) { $cAccent } else { $cDim })
+}
+function Set-Receiving([bool]$on) {
+    $script:RecvOn = $on; $tgl.Invalidate()
+    if ($on) {
+        $lblReady.Text = [string][char]0x25CF + " Ready"; $lblReady.ForeColor = $cGood
+        if (-not $script:PairKey) { New-PairQr }
+    } else {
+        Stop-PairListener; $script:PairSecret = $null
+        $lblReady.Text = [string][char]0x25CF + " Off"; $lblReady.ForeColor = $cDim
+        Set-Chip "Off" "wait"
+    }
+}
+# Files picked in the window, or sent from the Windows right-click menu. Needs a linked phone, else the QR comes first and the files follow.
+function Start-SendFiles($paths) {
+    if ($script:Running) { Log "A transfer is already running. Try again when it is done."; return }
+    $paths = @($paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+    if (-not $paths.Count) { return }
+    if (-not $script:PairKey) {
+        $script:PendFiles = $paths
+        Show-Window
+        if (-not $script:RecvOn) { Set-Receiving $true }
+        Show-Sub 0
+        $lblStatus.Text = "Scan the QR code on the phone. The files send right after."
+        return
+    }
+    if ($paths.Count -eq 1 -and (Test-Path -LiteralPath $paths[0] -PathType Container)) { $txtSrc.Text = $paths[0]; Start-Send; return }
+    $script:SendFiles = @($paths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    if ($script:SendFiles.Count) { Start-Send }
+}
+# Adds or removes "Send via NightSend" in the Windows right-click menu (this user only). Works from NightSend.exe.
+function Set-RightClick([bool]$on) {
+    $exe = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    if ($exe -match '(?i)powershell|pwsh') { Log "The right-click menu works from NightSend.exe, not from the script."; return }
+    try {
+        foreach ($k in "*", "Directory") {
+            $base = "Software\Classes\" + $k + "\shell\NightSend"
+            if ($on) {
+                $r = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($base)
+                $r.SetValue("", "Send via NightSend"); $r.SetValue("Icon", $exe)
+                $c = $r.CreateSubKey("command"); $c.SetValue("", ('"' + $exe + '" "%1"')); $c.Close(); $r.Close()
+            } else { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($base, $false) }
+        }
+        Log ($(if ($on) { "Right-click menu added: Send via NightSend. On Windows 11 it is under Show more options." } else { "Right-click menu removed." }))
+    } catch { Log ("Right-click menu: " + $_.Exception.Message) }
 }
 $script:PairTimer = New-Object Windows.Forms.Timer
 $script:PairTimer.Interval = 300
 $script:PairTimer.Add_Tick({
+    $lblPct.Text = $(if ($script:Running -or $bar.Value -gt 0) { "{0}%" -f [int]($bar.Value / 10) } else { "" })
+    $qf = Join-Path $CodeDir "send-queue.txt"
+    if (-not $script:Running -and (Test-Path -LiteralPath $qf)) {
+        $ql = @(); try { $ql = @([IO.File]::ReadAllLines($qf)); Remove-Item -LiteralPath $qf -Force } catch {}
+        if ($ql.Count) { Show-Window; Start-SendFiles $ql; return }
+    }
     if ($script:Listener -and -not $script:Running -and $script:Listener.Pending()) {
         $ip = $null
         try { $cl = $script:Listener.AcceptTcpClient(); $ip = ([Net.IPEndPoint]$cl.Client.RemoteEndPoint).Address.ToString(); $cl.Close() } catch {}
@@ -1529,7 +1669,10 @@ $script:PairTimer.Add_Tick({
         Set-Busy $true; $btnStop.Enabled = $false
         $ok = Connect-Phone
         Close-Conn; Set-Busy $false
-        if ($ok) { Stop-PairListener; $old = $pbQr.Image; $pbQr.Image = $null; if ($old) { $old.Dispose() } } else { New-PairQr }
+        if ($ok) {
+            Stop-PairListener; $old = $pbQr.Image; $pbQr.Image = $null; if ($old) { $old.Dispose() }
+            if ($script:PendFiles) { $pf = $script:PendFiles; $script:PendFiles = $null; Hide-Sub 0; Start-SendFiles $pf }
+        } else { New-PairQr }
     }
 })
 
@@ -1541,19 +1684,35 @@ $btnFind2.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-
 $btnFind.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false })
 $btnPair.Add_Click({ $txtIp.Text = ""; New-PairQr })
 $btnDisconnect.Add_Click({
-    Close-Conn; Forget-PairKey; $script:PhoneIp = $null; $txtIp.Text = ""
+    Close-Conn; Forget-PairKey; $script:PhoneIp = $null; $script:PhoneModel = $null; $txtIp.Text = ""; Update-PhoneCard
     Log "Disconnected. The session key is wiped."
     New-PairQr
 })
+$btnStopMain.Add_Click({ $btnStop.PerformClick() })
+$tgl.Add_Click({ Set-Receiving (-not $script:RecvOn) })
+$btnPairNew.Add_Click({ if (-not $script:RecvOn) { Set-Receiving $true }; Show-Sub 0 })
+$btnSendFiles.Add_Click({
+    $d = New-Object Windows.Forms.OpenFileDialog
+    $d.Multiselect = $true; $d.Title = "Pick files to send to the phone"
+    if ($d.ShowDialog() -eq "OK") { Start-SendFiles @($d.FileNames) }
+})
+$lblSendArrow.Add_Click({ $btnSendFiles.PerformClick() })
+$lblHeart.Add_Click({ $script:Fav = -not $script:Fav; Apply-Filter })
+$pillAll.Add_Click({ $script:Filter = "All"; Apply-Filter })
+$pillFav.Add_Click({ $script:Filter = "Fav"; Apply-Filter })
+$lnkSendFolder.Add_Click({ Show-Sub 1 })
+$lnkReceive.Add_Click({ Show-Sub 2 })
+$lnkLog.Add_Click({ Show-Sub 3 })
+$lnkSet.Add_Click({ Show-Sub 4 })
 $btnArchiveBrowse.Add_Click({
     $d = New-Object Windows.Forms.FolderBrowserDialog
     $d.SelectedPath = $txtArchive.Text
     if ($d.ShowDialog() -eq "OK") { $txtArchive.Text = $d.SelectedPath }
 })
-$btnSend.Add_Click({ Start-Send })
+$btnSend.Add_Click({ Hide-Sub 1; Start-Send })
 $btnPick.Add_Click({ Pick-PhoneFolder })
 $btnStop.Add_Click({ if ($script:Receiving) { $script:RecvStop = $true; $btnStop.Enabled = $false } else { Abort-Send "Stopped by you." } })
-$btnRecv.Add_Click({ Start-Receive })
+$btnRecv.Add_Click({ Hide-Sub 2; Start-Receive })
 $btnRecvBrowse.Add_Click({
     $d = New-Object Windows.Forms.FolderBrowserDialog
     $d.SelectedPath = $txtRecv.Text
@@ -1597,10 +1756,14 @@ $form.Add_FormClosing({
         Abort-Send "Closed."
     }
     $script:PairTimer.Stop(); Stop-PairListener; $tray.Visible = $false; $tray.Dispose()
+    $script:SubKill = $true
+    foreach ($sf in @($script:SubForms.Values)) { try { $sf.Close() } catch {} }
 })
 $form.Add_Shown({
-    Show-Page 0
+    $ipb = Get-LocalIp; if ($ipb) { $lblIp.Text = ($ipb -join ".") }
+    Apply-Filter; Update-PhoneCard
     New-PairQr
+    if ($script:ArgPaths.Count) { Start-SendFiles $script:ArgPaths }
     $script:PairTimer.Start()
     Log "NightSend ready. Scan the QR code with the NightSend phone app. It connects by itself."
 })
@@ -1608,14 +1771,19 @@ $form.Add_Shown({
 # Application.Run (not ShowDialog): hiding the window to the tray must never end the program.
 # Build check only: draws each page to a picture and exits (NS_SHOT = output folder).
 if ($env:NS_SHOT) {
-    $form.Show(); [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 500; [System.Windows.Forms.Application]::DoEvents()
-    for ($i = 0; $i -lt 5; $i++) {
-        Show-Page $i; [System.Windows.Forms.Application]::DoEvents()
-        $w = $form.ClientSize.Width; $h = $form.ClientSize.Height
+    function Shoot($ctl, [string]$name) {
+        $w = $ctl.ClientSize.Width; $h = $ctl.ClientSize.Height
         $shot = New-Object Drawing.Bitmap($w, $h)
-        $form.DrawToBitmap($shot, (New-Object Drawing.Rectangle(0, 0, $w, $h)))
-        $shot.Save((Join-Path $env:NS_SHOT ("page$i.png"))); $shot.Dispose()
+        $ctl.DrawToBitmap($shot, (New-Object Drawing.Rectangle(0, 0, $w, $h)))
+        $shot.Save((Join-Path $env:NS_SHOT ($name + ".png"))); $shot.Dispose()
     }
+    $form.Show(); [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 500; [System.Windows.Forms.Application]::DoEvents()
+    $lblPhoneName.Text = "Moto Edge 2024"; $lblPhoneSub.Text = "192.168.1.31 " + [char]0x00B7 + " now"; $lblFile.Text = "holiday-video.mp4"; $bar.Value = 640; $lblStatus.Text = "File 1 of 3  -  263.7 MB of 412.0 MB  -  4.2 MB/s"
+    [System.Windows.Forms.Application]::DoEvents()
+    Shoot $form "main"
+    $kinds = "pair", "send", "receive", "log", "settings"
+    for ($i = 0; $i -lt 5; $i++) { Show-Sub $i; [System.Windows.Forms.Application]::DoEvents(); Shoot $script:SubForms[$i] $kinds[$i] }
+    $script:SubKill = $true
     $script:PairTimer.Stop(); Stop-PairListener; $tray.Visible = $false; $tray.Dispose(); $form.Dispose(); exit 0
 }
 try { [System.Windows.Forms.Application]::Run($form) } catch { Write-Crash ("Fatal: " + $_.Exception.ToString()) }

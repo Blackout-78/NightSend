@@ -66,6 +66,8 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     final List<File> volumes = new ArrayList<>();
 
+    TextView pcSubView;
+    android.widget.ProgressBar progressBar;
     TextView chipView, statusView, addrView, progressView, storageView, codeView, folderView, outboxView, sendProgressView, syncView, logView;
     final LinearLayout[] pages = new LinearLayout[5];
     final ScrollView[] scrolls = new ScrollView[5];
@@ -131,45 +133,78 @@ public class MainActivity extends Activity {
             tv.setPadding(0, dp(14), 0, dp(14));
             tv.setOnClickListener(v -> showTab(idx));
             tabViews[i] = tv;
+            if (i == 2) continue;   // Sync is not in the bottom navigation bar any more
             nav.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
         shell.addView(nav);
 
         // ---- Connect
         LinearLayout p0 = pages[0];
-        TextView heading = text("Connect to PC", 20, TEXT);   // page heading
-        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        p0.addView(heading);
-        FrameLayout scanFrame = new FrameLayout(this);        // scan frame
-        scanFrame.setBackgroundColor(Color.rgb(10, 10, 13));
-        scanFrame.addView(new Brackets(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView scanLabel = text("Tap to scan", 14, DIM);
-        scanLabel.setGravity(Gravity.CENTER);
-        scanFrame.addView(scanLabel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        scanFrame.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_SCAN));
-        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(dp(220), dp(220));
-        fp.gravity = Gravity.CENTER_HORIZONTAL;
-        fp.setMargins(0, dp(12), 0, dp(4));
-        p0.addView(scanFrame, fp);
-        TextView hint = text("Point at the QR on your PC", 13, DIM);
-        hint.setGravity(Gravity.CENTER);
-        p0.addView(hint);
-        chipView = text("Waiting for QR…", 14, INK);          // status chip
-        chipView.setGravity(Gravity.CENTER);
+        LinearLayout topRow = new LinearLayout(this);          // status line: status chip + receive toggle
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        chipView = text("Waiting for QR…", 14, INK);           // status chip
         chipView.setPadding(dp(18), dp(6), dp(18), dp(6));
-        LinearLayout.LayoutParams cpp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cpp.gravity = Gravity.CENTER_HORIZONTAL;
-        cpp.setMargins(0, dp(10), 0, dp(4));
-        p0.addView(chipView, cpp);
+        topRow.addView(chipView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Switch recvSwitch = new android.widget.Switch(this);   // receive toggle
+        recvSwitch.setChecked(prefs.getBoolean("recv_on", true));
+        recvSwitch.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("recv_on", on).apply();
+            if (on) startReceiver();
+            else {
+                try { stopService(new Intent(this, TransferService.class)); } catch (Exception ignored) { }
+                TransferService.status = "Receiving is off.";
+            }
+        });
+        topRow.addView(recvSwitch);
+        p0.addView(topRow);
         statusView = text("", 13, DIM);
-        statusView.setGravity(Gravity.CENTER);
         p0.addView(statusView);
-        progressView = text("", 13, DIM);
-        progressView.setGravity(Gravity.CENTER);
-        p0.addView(progressView);
+
+        p0.addView(header("PAIRED PC"));
+        LinearLayout pcCard = new LinearLayout(this);          // PC card
+        pcCard.setOrientation(LinearLayout.HORIZONTAL);
+        pcCard.setGravity(Gravity.CENTER_VERTICAL);
+        pcCard.setBackgroundColor(PANEL);
+        pcCard.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout pcText = new LinearLayout(this);
+        pcText.setOrientation(LinearLayout.VERTICAL);
+        pcText.addView(text("Your PC", 16, TEXT));
+        pcSubView = text("Not connected", 12, DIM);
+        pcText.addView(pcSubView);
+        pcCard.addView(pcText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView sendArrow = text("\u27A4", 22, ACCENT);       // send arrow: opens the Send screen
+        sendArrow.setPadding(dp(12), 0, 0, 0);
+        sendArrow.setOnClickListener(v -> showTab(1));
+        pcCard.addView(sendArrow);
+        p0.addView(pcCard);
+
+        p0.addView(header("TRANSFER"));
+        LinearLayout xferCard = new LinearLayout(this);        // transfer card
+        xferCard.setOrientation(LinearLayout.VERTICAL);
+        xferCard.setBackgroundColor(PANEL);
+        xferCard.setPadding(dp(14), dp(10), dp(14), dp(10));
+        progressView = text("", 13, TEXT);
+        xferCard.addView(progressView);
+        progressBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);   // progress bar
+        progressBar.setMax(1000);
+        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(58, 58, 68)));
+        xferCard.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+        p0.addView(xferCard);
+
+        Button scanBtn = new Button(this);                     // Scan PC code button
+        scanBtn.setText("Scan PC code");
+        scanBtn.setTextColor(Color.WHITE);
+        scanBtn.setBackgroundColor(ACCENT);
+        scanBtn.setOnClickListener(v -> startActivityForResult(new Intent(this, QrScanActivity.class), REQ_SCAN));
+        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        sbp.setMargins(0, dp(18), 0, 0);
+        p0.addView(scanBtn, sbp);
         codeView = text("", 13, DIM);
-        TextView typeBtn = text("No camera? Type the code instead", 13, INK);
+        TextView typeBtn = text("Type the 32-character code", 13, INK);   // type-code link
         typeBtn.setGravity(Gravity.CENTER);
+        typeBtn.setPadding(0, dp(12), 0, dp(12));
         typeBtn.setOnClickListener(v -> typeCode());
         p0.addView(typeBtn);
         LinearLayout saveRow = new LinearLayout(this);        // save-folder row
@@ -186,13 +221,10 @@ public class MainActivity extends Activity {
         TextView change = text("Change", 13, INK);
         change.setOnClickListener(v -> chooseFolder());
         saveRow.addView(change);
-        LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        srp.setMargins(0, dp(14), 0, 0);
-        p0.addView(saveRow, srp);
-        Button disconnect = new Button(this);                 // disconnect button
-        disconnect.setText("Disconnect");
-        disconnect.setTextColor(TEXT);
-        disconnect.setBackgroundColor(Color.rgb(42, 42, 50));
+        p0.addView(saveRow);
+        TextView disconnect = text("Disconnect and wipe the session key", 13, DIM);   // disconnect link
+        disconnect.setGravity(Gravity.CENTER);
+        disconnect.setPadding(0, dp(14), 0, dp(14));
         disconnect.setOnClickListener(v -> new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Disconnect and wipe?")
                 .setMessage("The session key is wiped now. The next connection needs a new QR scan.")
@@ -202,9 +234,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show());
-        LinearLayout.LayoutParams dcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        dcp.setMargins(0, dp(14), 0, 0);
-        p0.addView(disconnect, dcp);
+        p0.addView(disconnect);
 
         // ---- Send
         LinearLayout p1 = pages[1];
@@ -330,6 +360,7 @@ public class MainActivity extends Activity {
     }
 
     void startReceiver() {
+        if (!prefs.getBoolean("recv_on", true)) return;
         try { startForegroundService(new Intent(this, TransferService.class)); } catch (Exception ignored) { }
     }
 
@@ -370,6 +401,10 @@ public class MainActivity extends Activity {
             chipBg.setColor(Color.rgb(42, 18, 22));
             chipBg.setStroke(dp(1), TransferService.connected ? GOOD : ACCENT);
             chipView.setBackground(chipBg);
+            pcSubView.setText(TransferService.connected ? "Connected" : "Not connected");
+            pcSubView.setTextColor(TransferService.connected ? GOOD : DIM);
+            progressBar.setProgress(TransferService.connected && TransferService.curSize > 0
+                    ? (int) (1000L * TransferService.curDone / TransferService.curSize) : 0);
             if (TransferService.connected && TransferService.curSize > 0) {
                 progressView.setText(String.format(Locale.US, "%s\n%s of %s   |   this session: %d received, %d sent",
                         TransferService.currentFile, TransferService.fmt(TransferService.curDone),
