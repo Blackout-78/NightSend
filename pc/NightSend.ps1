@@ -688,8 +688,21 @@ function Connect-Phone {
         return $false
     }
     try {
-        Open-Conn $ip
-        $h = Say-Hello
+        # A link from the QR pairing is kept open (the phone waits up to 15 minutes), so Send files can use it.
+        # Closing it would send BYE, and BYE wipes the phone's key at once.
+        $h = $null
+        if ($script:Tcp -and $script:Ns -and $script:Rd -and $script:PhoneIp -and ($script:PhoneIp -eq $ip) -and $script:Tcp.Connected) {
+            try {
+                Send-Line "HELLO"
+                $r = $script:Rd.ReadLine()
+                if ($r -and $r.StartsWith("NIGHTSEND|")) {
+                    $p = $r.Split("|"); $script:PhoneFree = [int64]$p[2]
+                    $root = $p[3]; if ($p.Length -gt 5 -and $p[5]) { $root = $p[5] }
+                    $h = @{ Model = $p[1]; Free = [int64]$p[2]; Path = $p[3]; StorageOk = ($p[4] -eq "1"); Root = $root }
+                }
+            } catch { $h = $null }
+        }
+        if (-not $h) { Open-Conn $ip; $h = Say-Hello }
         $script:PhoneIp = $ip
         $script:PhonePath = $h.Path
         $script:PhoneRoot = $h.Root
@@ -1494,7 +1507,7 @@ $btnPairNew = B "Pair new phone" 12 270 316; $btnPairNew.Height = 34
 $btnSendFiles = B "Send files" 12 322 316; $btnSendFiles.Height = 40; $btnSendFiles.BackColor = $cAccent; $btnSendFiles.Font = $fBold
 $pillFav = B "Fav" 276 372 52; $pillFav.Height = 26
 $pillAll = B "All" 218 372 52; $pillAll.Height = 26
-$lblVersion = L ("v1.2.0 " + [char]0x00B7 + " " + $BuildStamp) 14 408 220 18 (New-Object Drawing.Font("Segoe UI", 8)) $cDim
+$lblVersion = L ("v1.2.1 " + [char]0x00B7 + " " + $BuildStamp) 14 408 220 18 (New-Object Drawing.Font("Segoe UI", 8)) $cDim
 $lnkSendFolder = L "Send folder" 12 436 76 22 $null $cAccent
 $lnkReceive = L "Receive" 94 436 58 22 $null $cAccent
 $lnkLog = L "Log" 158 436 34 22 $null $cAccent
@@ -1568,7 +1581,7 @@ $btnFind = B "Search for phone" 40 98 170
 [void](L "Updates" 40 166 300 22 $fBold $cDim)
 $btnReleases = B "Open GitHub Releases" 40 192 200
 $btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/NightSend/releases" } catch {} })
-[void](L ("NightSend 1.2.0  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L ("NightSend 1.2.1  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
 [void](L "Windows right-click menu" 40 330 400 22 $fBold $cDim)
 $btnRcOn = B "Add Send via NightSend" 40 356 200; $btnRcOn.Add_Click({ Set-RightClick $true })
 $btnRcOff = B "Remove it" 250 356 120; $btnRcOff.Add_Click({ Set-RightClick $false })
@@ -1668,7 +1681,7 @@ $script:PairTimer.Add_Tick({
         Set-Chip "Connecting..." "wait"
         Set-Busy $true; $btnStop.Enabled = $false
         $ok = Connect-Phone
-        Close-Conn; Set-Busy $false
+        Set-Busy $false
         if ($ok) {
             Stop-PairListener; $old = $pbQr.Image; $pbQr.Image = $null; if ($old) { $old.Dispose() }
             if ($script:PendFiles) { $pf = $script:PendFiles; $script:PendFiles = $null; Hide-Sub 0; Start-SendFiles $pf }
@@ -1680,8 +1693,8 @@ $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 20
 $timer.Add_Tick({ On-Tick })
 
-$btnFind2.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false })
-$btnFind.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Close-Conn; Set-Busy $false })
+$btnFind2.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Set-Busy $false })
+$btnFind.Add_Click({ Set-Busy $true; $btnStop.Enabled = $false; [void](Connect-Phone); Set-Busy $false })
 $btnPair.Add_Click({ $txtIp.Text = ""; New-PairQr })
 $btnDisconnect.Add_Click({
     Close-Conn; Forget-PairKey; $script:PhoneIp = $null; $script:PhoneModel = $null; $txtIp.Text = ""; Update-PhoneCard
