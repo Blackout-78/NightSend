@@ -33,4 +33,4 @@ fi
 
 printf "What's new:\n%s\n" "$notes"
 repo="${GITHUB_REPOSITORY:-Blackout-78/NightSend}"
-printf "\nMockups (approved design; this release builds the new layout):\n\nAndroid\n![NightSend Android mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/android.png)\n\nWindows\n![NightSend Windows mockup](https://raw.githubusercontent.com/%s/main/docs/mockups/windows.png)\n" "$repo" "$repo"
+printf "\nWindows main window (picture drawn by this build):\n\n![NightSend Windows](https://raw.githubusercontent.com/%s/main/docs/mockups/windows.png)\n\nAndroid: the Connect screen and the bottom navigation bar follow the approved mockup; no phone picture is attached to this release.\n" "$repo"
