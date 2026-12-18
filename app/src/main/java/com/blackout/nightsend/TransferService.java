@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.media.MediaScannerConnection;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Environment;
@@ -751,6 +752,7 @@ public class TransferService extends Service {
         if (writeErr != null) { partFile.delete(); return writeErr; }
         if (!partFile.renameTo(target)) return "rename failed";
         if (target.length() != size) return "size mismatch";
+        try { MediaScannerConnection.scanFile(this, new String[]{target.getPath()}, null, null); } catch (Exception ignored) { }   // tell Android, so Gallery and Blackout see the file at once
         sessionFiles++;
         sessionBytes += size;
         logLine("Received  " + rel + "  (" + fmt(size) + ")");

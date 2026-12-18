@@ -1507,7 +1507,7 @@ $btnPairNew = B "Pair new phone" 12 270 316; $btnPairNew.Height = 34
 $btnSendFiles = B "Send files" 12 322 316; $btnSendFiles.Height = 40; $btnSendFiles.BackColor = $cAccent; $btnSendFiles.Font = $fBold
 $pillFav = B "Fav" 276 372 52; $pillFav.Height = 26
 $pillAll = B "All" 218 372 52; $pillAll.Height = 26
-$lblVersion = L ("v1.2.1 " + [char]0x00B7 + " " + $BuildStamp) 14 408 220 18 (New-Object Drawing.Font("Segoe UI", 8)) $cDim
+$lblVersion = L ("v1.2.2 " + [char]0x00B7 + " " + $BuildStamp) 14 408 220 18 (New-Object Drawing.Font("Segoe UI", 8)) $cDim
 $lnkSendFolder = L "Send folder" 12 436 76 22 $null $cAccent
 $lnkReceive = L "Receive" 94 436 58 22 $null $cAccent
 $lnkLog = L "Log" 158 436 34 22 $null $cAccent
@@ -1581,7 +1581,7 @@ $btnFind = B "Search for phone" 40 98 170
 [void](L "Updates" 40 166 300 22 $fBold $cDim)
 $btnReleases = B "Open GitHub Releases" 40 192 200
 $btnReleases.Add_Click({ try { Start-Process "https://github.com/Blackout-78/NightSend/releases" } catch {} })
-[void](L ("NightSend 1.2.1  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
+[void](L ("NightSend 1.2.2  -  " + $BuildStamp) 40 240 500 22 $null $cDim)
 [void](L "Windows right-click menu" 40 330 400 22 $fBold $cDim)
 $btnRcOn = B "Add Send via NightSend" 40 356 200; $btnRcOn.Add_Click({ Set-RightClick $true })
 $btnRcOff = B "Remove it" 250 356 120; $btnRcOff.Add_Click({ Set-RightClick $false })
